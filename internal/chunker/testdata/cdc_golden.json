@@ -1,0 +1,92 @@
+{
+ "note": "boundaries produced by seafile common/cdc (rabin poly 0xbfe6b8a5bf378d83, win 48, break 0x13, 256K-4M, target 1M)",
+ "cases": [
+  {
+   "name": "rand8m",
+   "gen": "lcg",
+   "seed": 1,
+   "len": 8388608,
+   "blocks": [
+    [
+     0,
+     1574664
+    ],
+    [
+     1574664,
+     3156678
+    ],
+    [
+     4731342,
+     3657266
+    ]
+   ]
+  },
+  {
+   "name": "zeros20m",
+   "gen": "zeros",
+   "seed": 0,
+   "len": 20971520,
+   "blocks": [
+    [
+     0,
+     4194304
+    ],
+    [
+     4194304,
+     4194304
+    ],
+    [
+     8388608,
+     4194304
+    ],
+    [
+     12582912,
+     4194304
+    ],
+    [
+     16777216,
+     4194304
+    ]
+   ]
+  },
+  {
+   "name": "pattern12m",
+   "gen": "pattern",
+   "seed": 0,
+   "len": 12582912,
+   "blocks": [
+    [
+     0,
+     4194304
+    ],
+    [
+     4194304,
+     4194304
+    ],
+    [
+     8388608,
+     4194304
+    ]
+   ]
+  },
+  {
+   "name": "small300k",
+   "gen": "lcg",
+   "seed": 1,
+   "len": 307200,
+   "blocks": [
+    [
+     0,
+     307200
+    ]
+   ]
+  },
+  {
+   "name": "empty",
+   "gen": "zeros",
+   "seed": 0,
+   "len": 0,
+   "blocks": []
+  }
+ ]
+}
