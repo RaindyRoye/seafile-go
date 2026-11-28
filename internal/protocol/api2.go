@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"seafile-go/internal/repoenc"
 	"strings"
 	"time"
 
@@ -154,6 +155,7 @@ func (s *Server) repoJSON(repo *db.Repo) map[string]any {
 	}
 	return map[string]any{
 		"id":                     repo.ID,
+		"repo_id":                repo.ID,
 		"name":                   repo.Name,
 		"desc":                   repo.Desc,
 		"size":                   repo.Size,
@@ -207,6 +209,10 @@ func (s *Server) handleRepoCreate(w http.ResponseWriter, r *http.Request, u *db.
 		fail(w, http.StatusBadRequest, "name is required")
 		return
 	}
+	passwd := r.Form.Get("passwd")
+	if passwd == "" {
+		passwd = r.Form.Get("password")
+	}
 
 	repoID, err := auth.NewUUID()
 	if err != nil {
@@ -218,11 +224,29 @@ func (s *Server) handleRepoCreate(w http.ResponseWriter, r *http.Request, u *db.
 		ID: repoID, Owner: u.ID, Name: name, Desc: r.Form.Get("desc"),
 		CTime: now, MTime: now,
 	}
+	var enc *repoenc.Params
+	var cipher *repoenc.Cipher
+	if passwd != "" {
+		// an encrypted library is created by the server: it owns the repo key
+		// and stores it under the password in the initial commit
+		p, c, err := repoenc.Generate(repoID, passwd, 0)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "could not create the library key")
+			return
+		}
+		enc, cipher = &p, c
+		repo.Encrypted = true
+	}
 	if err := s.Meta.CreateRepo(repo); err != nil {
 		fail(w, http.StatusBadRequest, "a library with this name already exists")
 		return
 	}
-	if err := s.seedLibrary(repo, u); err != nil {
+	if enc != nil {
+		// the creator already typed the password, so keep the key warm like the
+		// web unlock does
+		s.Keyring.Put(repo.ID, u.ID, cipher)
+	}
+	if err := s.seedLibrary(repo, u, enc); err != nil {
 		s.Log.Error("seed library", "repo", repoID, "err", err)
 		fail(w, http.StatusInternalServerError, "could not initialise the library")
 		return
@@ -231,12 +255,20 @@ func (s *Server) handleRepoCreate(w http.ResponseWriter, r *http.Request, u *db.
 }
 
 // seedLibrary writes the initial empty commit every Seafile library starts with.
-func (s *Server) seedLibrary(repo *db.Repo, u *db.User) error {
+func (s *Server) seedLibrary(repo *db.Repo, u *db.User, enc *repoenc.Params) error {
 	unlock := s.repoLock(repo.ID)
 	defer unlock()
 
 	now := time.Now().Unix()
 	c := core.NewCommit(core.EmptyID, repo.ID, u.ID, u.Name, "Created library", now, "", repo.Name, repo.Desc)
+	if enc != nil {
+		c.Encrypted = true
+		c.EncVersion = enc.Version
+		c.Magic = enc.Magic
+		c.EncKey = enc.Key
+		c.Salt = enc.Salt
+		c.CommitID = c.ComputeID()
+	}
 	if err := core.SaveCommit(s.Obj, c); err != nil {
 		return err
 	}

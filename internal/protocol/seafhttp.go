@@ -194,6 +194,52 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request, repoID str
 		return
 	}
 
+	// The client pushes a commit based on the head *it knew*. If the head moved
+	// meanwhile, the official server merges base/head/remote and stores a merge
+	// commit instead of letting the push overwrite somebody else's work
+	// (server/http-server.c put_update_branch_cb).
+	if cur := s.currentHead(repoID); cur != "" && cur != newHead && c.ParentID != cur {
+		base, err := core.LoadCommit(s.Obj, repoID, c.ParentID)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "base commit not found")
+			return
+		}
+		headCommit, err := core.LoadCommit(s.Obj, repoID, cur)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "load head")
+			return
+		}
+		mergedRoot, conflicts, err := core.MergeTrees(s.Obj, repoID,
+			base.RootID, headCommit.RootID, c.RootID, c.CreatorName)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "merge failed")
+			return
+		}
+		desc := "Auto merge by system"
+		merged := core.NewCommit(mergedRoot, repoID, c.Creator, c.CreatorName,
+			desc, time.Now().Unix(), cur, headCommit.RepoName, headCommit.RepoDesc)
+		merged.SecondParentID = c.CommitID
+		merged.NewMerge = true
+		merged.Conflict = conflicts
+		// an encrypted library keeps its header through the merge
+		merged.Encrypted = headCommit.Encrypted
+		merged.EncVersion = headCommit.EncVersion
+		merged.Magic = headCommit.Magic
+		merged.EncKey = headCommit.EncKey
+		merged.Salt = headCommit.Salt
+		merged.PwdHash = headCommit.PwdHash
+		merged.PwdHashAlgo = headCommit.PwdHashAlgo
+		merged.PwdHashParams = headCommit.PwdHashParams
+		merged.CommitID = merged.ComputeID()
+		if err := core.SaveCommit(s.Obj, merged); err != nil {
+			fail(w, http.StatusInternalServerError, "store merge commit")
+			return
+		}
+		s.Log.Info("merged diverged heads", "repo", repoID,
+			"head", cur, "pushed", newHead, "merge", merged.CommitID, "conflict", conflicts)
+		newHead = merged.CommitID
+	}
+
 	tree := &core.Tree{St: s.Obj, RepoID: repoID}
 	stats, err := tree.Stats(c.RootID)
 	if err != nil {
@@ -210,6 +256,16 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request, repoID str
 	}
 	repo.Head = newHead
 	w.WriteHeader(http.StatusOK)
+}
+
+// currentHead reads the branch head straight from the database: the repo
+// object handed to the request may predate a concurrent push.
+func (s *Server) currentHead(repoID string) string {
+	repo, err := s.Meta.RepoByID(repoID, "", true)
+	if err != nil || repo == nil {
+		return ""
+	}
+	return repo.Head
 }
 
 func (s *Server) headCommitsMulti(w http.ResponseWriter, r *http.Request) {

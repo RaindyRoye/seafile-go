@@ -55,8 +55,11 @@ diff -r ./src ./out
 ./scripts/dev-server.sh     # 起开发服务（127.0.0.1:18082）
 ./scripts/e2e.sh
 
-# 8. 官方客户端联调（用真正的 seaf-daemon 同步一遍）
+# 8. 官方客户端联调（seaf-daemon 8.0.5，需 /tmp/pkgs/root 里的官方包）
 ./scripts/client-sync-test.sh
+
+# 8.1 官方 CLI 回归（seaf-cli 9.0.15 AppImage，47 项断言，含冲突合并与加密库）
+./scripts/client-cli-test.sh
 
 # 8.5 移动端接口回放（按 iOS 客户端源码的请求序列，28 项断言）
 ./scripts/mobile-api-test.sh
@@ -96,7 +99,7 @@ internal/auth           密码哈希、令牌、登录限流、输入校验
 internal/server         HTTP API（认证、库 CRUD、目录/文件、历史/恢复）
 internal/protocol        官方客户端协议：/api2 REST + /seafhttp 同步
 internal/web            内嵌单页前端（go:embed）
-scripts/                dev-server.sh / e2e.sh / client-sync-test.sh
+scripts/                dev-server.sh / e2e.sh / client-sync-test.sh / client-cli-test.sh
 ```
 
 ## Web 端
@@ -155,7 +158,9 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh
 - 认证链：`POST /api2/auth-token/` → `download-info` 里的库级 token → `Seafile-Repo-Token`
 - 同步走库级 token；上传链路 `PUT commit → check-fs → recv-fs → check-blocks → PUT block → update-branch`
 - 树对象 zlib 落盘（官方格式），commit/block 保持明文；老库可由 `migrate` 原地转换
-- 真实回归：`scripts/client-sync-test.sh` 驱动 seaf-daemon 8.0.5，下载逐字节一致、上行编辑与新文件落库
+- 真实回归：`scripts/client-sync-test.sh` 驱动 seaf-daemon 8.0.5（需官方包），下载逐字节一致、上行编辑与新文件落库
+- 官方 CLI 回归：`scripts/client-cli-test.sh` 驱动 seaf-cli 9.0.15，47 项覆盖列库/下载/上传/删除/改名/冲突合并/只读/加密库，见 `docs/client-compat.md`
+- 并发推送由服务端 3 路合并（`new_merge` + `SFConflict` 副本），与官方 `put_update_branch_cb` 同规则
 
 ## 移动端
 

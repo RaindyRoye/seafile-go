@@ -51,6 +51,9 @@ func WriteFile(st store.Store, repoID string, r io.Reader) (*File, error) {
 // SaveFileObject writes an already-built file object.
 func SaveFileObject(st store.Store, repoID string, f *File) error {
 	id := f.ID()
+	if id == EmptyID {
+		return nil // empty files have no object
+	}
 	if has, err := st.Has(store.Fs, repoID, id); err != nil {
 		return err
 	} else if has {
@@ -170,6 +173,9 @@ func LoadDir(st store.Store, repoID, id string) (*Dir, error) {
 
 // LoadFile reads and parses a file object.
 func LoadFile(st store.Store, repoID, id string) (*File, error) {
+	if id == EmptyID {
+		return &File{Size: 0, Version: ObjVersion}, nil
+	}
 	data, err := st.Get(store.Fs, repoID, id)
 	if err != nil {
 		return nil, err

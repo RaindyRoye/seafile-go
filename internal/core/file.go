@@ -61,6 +61,11 @@ func (f *File) versionOrDefault() int {
 
 // ID is the SHA1 of the marshalled object.
 func (f *File) ID() string {
+	// Seafile represents a zero-byte file by EMPTY_SHA1 and stores no object
+	// for it (common/fs-mgr.c seaf_fs_manager_get_seafile).
+	if f.Size == 0 && len(f.BlockIDs) == 0 {
+		return EmptyID
+	}
 	sum := sha1.Sum(f.Marshal())
 	return hex.EncodeToString(sum[:])
 }

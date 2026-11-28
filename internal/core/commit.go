@@ -39,6 +39,11 @@ type Commit struct {
 	PwdHash       string
 	PwdHashAlgo   string
 	PwdHashParams string
+
+	// Merge markers written by the server when it had to combine two heads
+	// (common/commit-mgr.c emits them only when true).
+	NewMerge bool
+	Conflict bool
 }
 
 // NewCommit builds a commit and derives its id.
@@ -118,6 +123,12 @@ func (c *Commit) Marshal() []byte {
 	} else {
 		w.nullField("second_parent_id")
 	}
+	if c.NewMerge {
+		w.strField("new_merge", "true")
+	}
+	if c.Conflict {
+		w.strField("conflict", "true")
+	}
 	if c.Encrypted {
 		w.strField("encrypted", "true")
 		w.intField("enc_version", int64(c.EncVersion))
@@ -169,6 +180,8 @@ func ParseCommit(data []byte) (*Commit, error) {
 		PwdHash        string `json:"pwd_hash"`
 		PwdHashAlgo    string `json:"pwd_hash_algo"`
 		PwdHashParams  string `json:"pwd_hash_params"`
+		NewMerge       string `json:"new_merge"`
+		Conflict       string `json:"conflict"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("commit object: %w", err)
@@ -200,6 +213,8 @@ func ParseCommit(data []byte) (*Commit, error) {
 		PwdHash:        raw.PwdHash,
 		PwdHashAlgo:    raw.PwdHashAlgo,
 		PwdHashParams:  raw.PwdHashParams,
+		NewMerge:       raw.NewMerge == "true",
+		Conflict:       raw.Conflict == "true",
 	}, nil
 }
 
