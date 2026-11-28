@@ -81,6 +81,16 @@ CREATE TABLE IF NOT EXISTS group_members (
   ctime      INTEGER NOT NULL,
   PRIMARY KEY (group_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS starred (
+  email      TEXT NOT NULL,
+  repo_id    TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  is_dir     INTEGER NOT NULL DEFAULT 0,
+  org_id     INTEGER NOT NULL DEFAULT -1,
+  ctime      INTEGER NOT NULL,
+  PRIMARY KEY (email, repo_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_starred_email ON starred(email, ctime DESC);
 CREATE TABLE IF NOT EXISTS repo_shares (
   repo_id    TEXT NOT NULL,
   share_type TEXT NOT NULL,          -- 'user' or 'group'
@@ -186,6 +196,16 @@ CREATE TABLE IF NOT EXISTS group_members (
   ctime    BIGINT      NOT NULL,
   PRIMARY KEY (group_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS starred (
+  email   VARCHAR(255) NOT NULL,
+  repo_id VARCHAR(64)  NOT NULL,
+  path    VARCHAR(1024) NOT NULL,
+  is_dir  TINYINT      NOT NULL DEFAULT 0,
+  org_id  INT          NOT NULL DEFAULT -1,
+  ctime   BIGINT       NOT NULL,
+  PRIMARY KEY (email, repo_id, path(255)),
+  KEY idx_starred_email (email, ctime)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS repo_shares (
   repo_id    VARCHAR(64) NOT NULL,
   share_type VARCHAR(16) NOT NULL,
@@ -227,6 +247,16 @@ func (s *Store) insertIgnoreSQL(q string) string {
 func (s *Store) insertIgnore(q string, args ...any) error {
 	_, err := s.db.Exec(s.insertIgnoreSQL(q), args...)
 	return err
+}
+
+func (s *Store) upsertStarSQL() string {
+	if s.drv == "mysql" {
+		return `INSERT INTO starred (email, repo_id, path, is_dir, org_id, ctime)
+			VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE ctime = VALUES(ctime)`
+	}
+	return `INSERT INTO starred (email, repo_id, path, is_dir, org_id, ctime)
+		VALUES (?,?,?,?,?,?) ON CONFLICT(email, repo_id, path)
+		DO UPDATE SET ctime = excluded.ctime`
 }
 
 // upsertShareSQL returns the dialect's "insert or update permission" statement.

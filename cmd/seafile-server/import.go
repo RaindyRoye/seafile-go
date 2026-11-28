@@ -81,8 +81,8 @@ func cmdImport(args []string) error {
 		return err
 	}
 	fmt.Printf("imported %d libraries, skipped %d, created %d accounts\n", res.Repos, res.Skipped, res.CreatedUsers)
-	fmt.Printf("shares: %d user, %d group (%d groups, %d members), %d links\n",
-		res.UserShares, res.GroupShares, res.Groups, res.Members, res.Links)
+	fmt.Printf("shares: %d user, %d group (%d groups, %d members), %d links, %d starred\n",
+		res.UserShares, res.GroupShares, res.Groups, res.Members, res.Links, res.Stars)
 	if len(rows) > 0 {
 		fmt.Printf("%-38s %-10s %-8s %s\n", "repo", "files", "size", "name")
 		for _, r := range rows {

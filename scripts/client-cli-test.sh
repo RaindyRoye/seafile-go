@@ -226,6 +226,68 @@ ro_error() { grep -q "non-writable" "$CONF2/logs/seafile.log" 2>/dev/null; }
 wait_until 20 ro_error && ok "client refuses the write (non-writable library)" || bad "client never reported the write as refused"
 grep -h "non-writable" "$CONF2/logs/seafile.log" | tail -1
 [ "$(api "$BASE/api/v1/repos/$REPO/file?path=/hello.txt")" = "server side change" ] && ok "server content untouched by the read-only client" || bad "read-only client modified the server"
+echo "== user share with write permission"
+RWC=$(api -X POST "$BASE/api/v1/repos" -H 'Content-Type: application/json' \
+    -d '{"name":"cli-user-rw-'"$$"'"}')
+RWREPO=$(echo "$RWC" | jget "d['repo']['id']")
+[ ${#RWREPO} -eq 36 ] && ok "created a library for the rw share" || bad "rw library create: $RWC"
+api -X POST "$BASE/api/v1/repos/$RWREPO/shares" -H 'Content-Type: application/json' \
+    -d '{"share_type":"user","target":"bob@test","permission":"rw"}' >/dev/null
+seaf-cli start -c "$CONF2" >/dev/null 2>&1
+mkdir -p "$WORK/rwlib"
+seaf-cli sync -c "$CONF2" -l "$RWREPO" -s "$BASE" -u bob@test -p bobpass123 -d "$WORK/rwlib" -T "$TOK2" >/dev/null 2>&1
+wait_until 30 test -d "$WORK/rwlib" && ok "rw share listed to the client and synced" || bad "rw share sync failed"
+printf 'bob wrote this\n' > "$WORK/rwlib/from-bob.txt"
+wait_until 30 srv_file_matches "$RWREPO" /from-bob.txt "$WORK/rwlib/from-bob.txt" \
+  && ok "client writes into a user rw share (server sees it)" || bad "rw share write did not reach the server"
+
+echo "== group share"
+GRP=$(api -X POST "$BASE/api/v1/groups" -H 'Content-Type: application/json' \
+    -d '{"name":"cli-group-'"$$"'"}')
+GID=$(echo "$GRP" | jget "d['group']['id']")
+[ -n "$GID" ] && [ "$GID" != "None" ] && ok "group created" || bad "group create: $GRP"
+api -X POST "$BASE/api/v1/groups/$GID/members" -H 'Content-Type: application/json' \
+    -d '{"email":"bob@test"}' | grep -q '"ok":true' && ok "bob added to the group" || bad "add member failed"
+GRW=$(api -X POST "$BASE/api/v1/repos" -H 'Content-Type: application/json' \
+    -d '{"name":"cli-grp-rw-'"$$"'"}')
+GRWREPO=$(echo "$GRW" | jget "d['repo']['id']")
+api -X POST "$BASE/api/v1/repos/$GRWREPO/shares" -H 'Content-Type: application/json' \
+    -d '{"share_type":"group","target":"'"$GID"'","permission":"rw"}' >/dev/null
+seaf-cli list-remote -c "$CONF2" -u bob@test -T "$TOK2" -s "$BASE" 2>/dev/null | grep -q "$GRWREPO" \
+  && ok "group library appears in the client's remote list" || bad "group library not listed"
+mkdir -p "$WORK/grplib"
+seaf-cli sync -c "$CONF2" -l "$GRWREPO" -s "$BASE" -u bob@test -p bobpass123 -d "$WORK/grplib" -T "$TOK2" >/dev/null 2>&1
+wait_until 30 test -d "$WORK/grplib" && ok "group rw library synced" || bad "group rw sync failed"
+printf 'from the group\n' > "$WORK/grplib/grp.txt"
+wait_until 30 srv_file_matches "$GRWREPO" /grp.txt "$WORK/grplib/grp.txt" \
+  && ok "client writes into the group rw library" || bad "group rw write did not reach the server"
+
+echo "== group share with read-only permission"
+GRO=$(api -X POST "$BASE/api/v1/repos" -H 'Content-Type: application/json' \
+    -d '{"name":"cli-grp-ro-'"$$"'"}')
+GROREPO=$(echo "$GRO" | jget "d['repo']['id']")
+api -X POST "$BASE/api/v1/repos/$GROREPO/shares" -H 'Content-Type: application/json' \
+    -d '{"share_type":"group","target":"'"$GID"'","permission":"r"}' >/dev/null
+mkdir -p "$WORK/grpro"
+seaf-cli sync -c "$CONF2" -l "$GROREPO" -s "$BASE" -u bob@test -p bobpass123 -d "$WORK/grpro" -T "$TOK2" >/dev/null 2>&1
+wait_until 30 test -d "$WORK/grpro" && ok "group read-only library synced" || bad "group ro sync failed"
+printf 'should be refused\n' > "$WORK/grpro/denied.txt"
+grp_ro_error() { grep -q "non-writable" "$CONF2/logs/seafile.log" 2>/dev/null; }
+wait_until 20 grp_ro_error && ok "client refuses writes to a group r share" || bad "no non-writable error for group r share"
+! srv_has "$GROREPO" denied.txt \
+  && ok "group r library stayed untouched on the server" || bad "group r client wrote to the server"
+seaf-cli stop -c "$CONF2" >/dev/null 2>&1
+
+echo "== starred items (file browser toggle + 9.x client)"
+api -X POST "$BASE/api2/starredfiles/" -d "repo_id=$REPO&p=/hello.txt" | grep -q success \
+  && ok "old api2 starredfiles POST accepts a file" || bad "api2 star failed"
+api "$BASE/api/v2.1/starred-items/" | grep -q '"path":"/hello.txt"' \
+  && ok "v2.1 starred-items lists the same row" || bad "v2.1 starred list missing the file"
+api -X DELETE "$BASE/api/v2.1/starred-items/?repo_id=$REPO&path=/hello.txt" | grep -q success \
+  && ok "v2.1 unstar works" || bad "v2.1 unstar failed"
+api "$BASE/api/v2.1/starred-items/" | grep -q '"path":"/hello.txt"' \
+  && bad "star survived the delete" || ok "star removed from the list"
+
 seaf-cli stop -c "$CONF2" >/dev/null 2>&1
 cli stop >/dev/null 2>&1
 

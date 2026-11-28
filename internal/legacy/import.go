@@ -42,6 +42,8 @@ type Options struct {
 	NoSharing bool
 	// NoLinks skips the share_fileshare import.
 	NoLinks bool
+	// NoStars skips the base_userstarredfiles import.
+	NoStars bool
 	// SeahubDB is the optional seahub database, used for group names and
 	// membership. Sharing itself lives in the seafile database.
 	SeahubDB *sql.DB
@@ -58,6 +60,7 @@ type Result struct {
 	Groups         int
 	Members        int
 	Links          int
+	Stars          int
 	Warnings       []string
 }
 
@@ -145,6 +148,16 @@ func Import(ctx context.Context, src *sql.DB, dest *db.Store, ccnet *sql.DB, opt
 		} else {
 			res.Links = ls.Imported
 			res.Warnings = append(res.Warnings, ls.Warnings...)
+		}
+	}
+
+	if !opts.NoStars && opts.SeahubDB != nil {
+		ss, err := ImportStars(ctx, opts.SeahubDB, dest)
+		if err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("starred items: %v", err))
+		} else {
+			res.Stars = ss.Imported
+			res.Warnings = append(res.Warnings, ss.Warnings...)
 		}
 	}
 

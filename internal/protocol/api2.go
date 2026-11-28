@@ -33,6 +33,7 @@ func (s *Server) mountAPI2(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api2/repos/{repo}/", s.wrapAPI2(s.handleRepoDelete))
 	mux.HandleFunc("GET /api2/repos/{repo}/download-info/", s.wrapAPI2(s.handleRepoDownloadInfo))
 	mux.HandleFunc("GET /api2/repo-tokens/", s.wrapAPI2(s.handleRepoTokens))
+	s.mountStars(mux)
 }
 
 type apiHandler func(http.ResponseWriter, *http.Request, *db.User)

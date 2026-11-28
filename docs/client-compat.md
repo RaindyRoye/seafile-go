@@ -1,6 +1,6 @@
 # 官方客户端兼容回归
 
-用**官方 Seafile CLI 客户端 9.0.15**（`Seafile-cli-x86_64-9.0.15.AppImage`，内含 `seaf-cli` 与 `seaf-daemon` 9.0.15）对本服务做真机回归，双向验证同步协议、库创建、加密库与权限语义。脚本：`scripts/client-cli-test.sh`，当前 **47 项断言全绿**。
+用**官方 Seafile CLI 客户端 9.0.15**（`Seafile-cli-x86_64-9.0.15.AppImage`，内含 `seaf-cli` 与 `seaf-daemon` 9.0.15）对本服务做真机回归，双向验证同步协议、库创建、加密库与权限语义。脚本：`scripts/client-cli-test.sh`，当前 **62 项断言全绿**。
 
 ## 怎么跑
 
@@ -31,6 +31,10 @@ AppImage 自带 `usr/lib` 的动态库与 `usr/lib/python3.9/site-packages` 里�
 | 建库 | `seaf-cli create`（服务端返回 `repo_id`） |
 | 加密库 | `seaf-cli create -e` → 服务端生成密钥与加密头；同步、写 2 MB 文件；服务端解锁后解密逐字节一致；第二个客户端用同一口令下载并解密一致 |
 | 只读共享 | 被共享者能下载，本地改动上传被拒（`non-writable library`），服务端内容不变 |
+| 用户共享 rw | 被共享者 `list-remote` 可见、同步成功、写入落到服务端 |
+| 群共享 rw | 建组→加成员→组共享库在 `list-remote` 可见、同步、写入落盘 |
+| 群共享 r | 组内只读成员下载成功，上传被拒，服务端不变 |
+| 收藏 | `POST /api2/starredfiles/`（文件浏览器开关）与 `/api/v2.1/starred-items/`（9.x 客户端）读写同一条记录，删除后列表同步消失 |
 
 ## 这轮回归暴露并修掉的问题
 

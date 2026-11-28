@@ -173,7 +173,7 @@ GET  /api/v1/repos → 2 libs visible
 
 ## 5. 还没做的
 
-1. **收藏（`base_userstarredfiles`）、通知、上传链接（`share_uploadlinkshare`）、匿名邮件共享**：未导入；
+1. **通知、上传链接（`share_uploadlinkshare`）、匿名邮件共享**：未导入；收藏（`base_userstarredfiles`）已按用户/库/路径导入，路径统一成 `/dir/` 与 `/file`；
 2. **加密库的网页端写入**：块级加密写入未做，只读；桌面客户端不受影响；
 3. **回收站**：官方是库内 `/trash` 目录，与这里的 `trash` 表模型不同，迁移后旧回收站不会出现（已删内容仍在对象里，GC 前可手工捞）；
 4. **S3/Ceph 后端**：需要先用官方 `migrate-repo.sh` 把对象落成目录结构，再走 rsync；

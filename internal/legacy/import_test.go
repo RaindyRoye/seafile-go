@@ -569,3 +569,81 @@ func TestImportEncryptedLibraryKeepsItsHead(t *testing.T) {
 		t.Fatalf("encryption header not preserved: %+v", parsed)
 	}
 }
+
+func TestImportStarredItems(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.NewLocal(filepath.Join(dir, "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetRelaxed(true)
+	repoID := "33333333-3333-3333-3333-333333333333"
+	head, stats := makeRepo(t, st, repoID)
+
+	src := openSQLite(t, filepath.Join(dir, "seafile.db"), officialFixture+`
+		CREATE TABLE EmailUser (id TEXT PRIMARY KEY, password TEXT, is_staff INTEGER, is_active INTEGER, ctime INTEGER);
+		INSERT INTO EmailUser VALUES ('alice@test', 'x', 0, 1, 0);
+	`)
+	defer src.Close()
+	for _, q := range []string{
+		`INSERT INTO Repo(repo_id) VALUES("` + repoID + `")`,
+		`INSERT INTO RepoOwner(repo_id, owner_id) VALUES("` + repoID + `", "alice@test")`,
+		`INSERT INTO Branch(name, repo_id, commit_id) VALUES('master', "` + repoID + `", "` + head + `")`,
+		`INSERT INTO RepoHead(repo_id, branch_name) VALUES("` + repoID + `", 'master')`,
+		`INSERT INTO RepoInfo(repo_id,name,update_time,version,is_encrypted,last_modifier) VALUES("` + repoID + `", '收藏库', 1700000000, 1, 0, 'alice@test')`,
+		`INSERT INTO RepoSize(repo_id, size, head_id) VALUES("` + repoID + `", ` + itoa(stats.Bytes) + `, "` + head + `")`,
+		`INSERT INTO RepoFileCount(repo_id, file_count) VALUES("` + repoID + `", ` + itoa(stats.Files) + `)`,
+	} {
+		if _, err := src.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seahub := openSQLite(t, filepath.Join(dir, "seahub.db"), `
+		CREATE TABLE base_userstarredfiles (id INTEGER PRIMARY KEY, email TEXT, repo_id TEXT,
+			path TEXT, is_dir INTEGER, org_id INTEGER);
+		INSERT INTO base_userstarredfiles VALUES (1, 'alice@test', '`+repoID+`', '/a.txt', 0, -1);
+		INSERT INTO base_userstarredfiles VALUES (2, 'alice@test', '`+repoID+`', 'docs', 1, -1);
+		INSERT INTO base_userstarredfiles VALUES (3, 'alice@test', '`+repoID+`', '/', 1, -1);
+		INSERT INTO base_userstarredfiles VALUES (4, 'alice@test', 'gone-repo', '/x.txt', 0, -1);
+		INSERT INTO base_userstarredfiles VALUES (5, 'ghost@test', '`+repoID+`', '/a.txt', 0, -1);
+	`)
+	defer seahub.Close()
+
+	dst, err := db.Open(filepath.Join(dir, "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+
+	res, _, err := Import(context.Background(), src, dst, nil, Options{SeahubDB: seahub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stars != 3 {
+		t.Fatalf("expected 3 stars (file, dir, root), got %d (%v)", res.Stars, res.Warnings)
+	}
+	stars, err := dst.ListStars("alice@test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stars) != 3 {
+		t.Fatalf("stored stars: %+v", stars)
+	}
+	seen := map[string]bool{}
+	for _, s := range stars {
+		seen[s.Path] = true
+		if s.RepoID != repoID {
+			t.Fatalf("star on wrong repo: %+v", s)
+		}
+	}
+	for _, p := range []string{"/a.txt", "/docs/", "/"} {
+		if !seen[p] {
+			t.Fatalf("path %q not normalised/stored: %+v", p, seen)
+		}
+	}
+	// a directory row must survive the round trip as a directory
+	if s, err := dst.StarByPath("alice@test", repoID, "/docs/"); err != nil || !s.IsDir {
+		t.Fatalf("dir star: %+v %v", s, err)
+	}
+}
