@@ -2,7 +2,8 @@
 
 用 Go 重写 Seafile 服务端。M0 完成**同步引擎地基**（内容定义分块、内容寻址对象、commit DAG、树遍历、完整性校验）；
 M1 完成**Web 端**（账号、库管理、目录/文件 CRUD、流式切块上传与 Range 下载、版本历史与恢复、内嵌前端）；
-M2 完成**官方客户端兼容**（`/api2` 认证链 + `/seafhttp` 二进制同步协议，官方 seaf-daemon 8.0.5 实测双向同步）。
+M2 完成**官方客户端兼容**（`/api2` 认证链 + `/seafhttp` 二进制同步协议，官方 seaf-daemon 8.0.5 实测双向同步）；
+M2.5 完成**移动端文件访问层**（App 用的 per-file REST + `/seafhttp/files` 上传下载，按开源 iOS 客户端源码逐条对齐）。
 
 ## 当前状态
 
@@ -11,6 +12,7 @@ M2 完成**官方客户端兼容**（`/api2` 认证链 + `/seafhttp` 二进制�
 | M0 引擎 | ✅ 完成 |
 | M1 Web 端 | ✅ 完成 |
 | M2 官方客户端同步协议 | ✅ 完成（真机联调通过） |
+| M2.5 移动端 REST 文件访问 | ✅ 完成（回放验证，真机未点按） |
 
 ## 快速验证
 
@@ -47,6 +49,9 @@ diff -r ./src ./out
 
 # 8. 官方客户端联调（用真正的 seaf-daemon 同步一遍）
 ./scripts/client-sync-test.sh
+
+# 8.5 移动端接口回放（按 iOS 客户端源码的请求序列，28 项断言）
+./scripts/mobile-api-test.sh
 
 # 9. 把 M2 之前的明文树对象迁移成官方压缩格式
 ./bin/seafile-server migrate --data ./data
@@ -134,6 +139,13 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh
 - 树对象 zlib 落盘（官方格式），commit/block 保持明文；老库可由 `migrate` 原地转换
 - 真实回归：`scripts/client-sync-test.sh` 驱动 seaf-daemon 8.0.5，下载逐字节一致、上行编辑与新文件落库
 
+## 移动端
+
+App 不用同步协议，走的是 per-file REST + 文件服务器直传直下。已实现：
+`/api2/repos/{id}/dir|file|file/detail|fileops/delete|upload-link|update-link|thumbnail`
+与 `/seafhttp/files/{token}/{name}`、`/seafhttp/upload-api/{token}`，含 `Range` 与 HMAC 访问令牌。
+细节与「哪些没验」见 `docs/mobile.md`。
+
 ## 已知限制
 
 - 对象序列化目前不压缩（原版 v1 对象经 zlib 落盘，读取时按魔数识别）；接官方客户端前需补压缩兼容。
@@ -141,6 +153,7 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh
 - 无 GC、无加密库、无 WebDAV、未验证手机 App。
 - 前端是自研单页，不复用原版 sea-ui；移动端 App 未验证。
 - 加密库未实现，客户端只能同步明文库；权限模型只有 owner，`permission` 恒为 `rw`。
+- 移动端的分享链接、seadoc/wiki、分片上传（Android 大文件）未实现；缩略图不缩放。
 - 通知服务、seaf-drive 专用接口（`block-map`/`accessible-repos`）未实现。
 - `head-commits-multi` 与官方一致地不做鉴权，只暴露 head commit id。
 - 库级写锁是进程内的，多实例部署需要换成分布式锁。

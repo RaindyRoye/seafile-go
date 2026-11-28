@@ -65,6 +65,7 @@ func (s *Server) RepoLock(repoID string) func() { return s.repoLock(repoID) }
 // clients use when the file server runs on its own port.
 func (s *Server) Mount(mux *http.ServeMux) {
 	s.mountAPI2(mux)
+	s.mountAPIFiles(mux)
 	// the client calls /seafhttp/* in the default deployment; the bare paths
 	// exist for setups where the file server has its own port
 	s.mountSeafhttp(mux, "/seafhttp")
@@ -81,6 +82,7 @@ func (s *Server) mountSeafhttp(mux *http.ServeMux, prefix string) {
 	// client is not consistent about them (quota-check is a GET, for instance),
 	// so one dispatcher handles every verb
 	mux.HandleFunc(p("/repo/{repo}/{rest...}"), s.handleSync)
+	s.mountFileserver(mux, prefix)
 }
 
 func (s *Server) handleProtocolVersion(w http.ResponseWriter, r *http.Request) {
