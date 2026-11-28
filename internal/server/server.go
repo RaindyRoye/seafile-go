@@ -18,6 +18,7 @@ import (
 	"seafile-go/internal/core"
 	"seafile-go/internal/db"
 	"seafile-go/internal/protocol"
+	"seafile-go/internal/repoenc"
 	"seafile-go/internal/store"
 )
 
@@ -28,8 +29,9 @@ type Server struct {
 	Log    *slog.Logger
 	Assets http.Handler
 
-	limiter *auth.Limiter
-	Sync    *protocol.Server
+	limiter    *auth.Limiter
+	Sync       *protocol.Server
+	linkSecret []byte // signs "password entered" cookies for public links
 
 	lockMu sync.Mutex
 	locks  map[string]*sync.Mutex
@@ -77,6 +79,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/repos/{id}", s.wrap(s.handleRenameRepo))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}", s.wrap(s.handleDeleteRepo))
 	mux.HandleFunc("GET /api/v1/repos/{id}/status", s.wrap(s.handleRepoStatus))
+	mux.HandleFunc("POST /api/v1/repos/{id}/unlock", s.wrap(s.handleUnlock))
 
 	mux.HandleFunc("GET /api/v1/repos/{id}/dir", s.wrap(s.handleListDir))
 	mux.HandleFunc("POST /api/v1/repos/{id}/mkdir", s.wrap(s.handleMkdir))
@@ -104,6 +107,21 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash/{trashID}", s.wrap(s.handleTrashDelete))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash", s.wrap(s.handleTrashDelete))
 	mux.HandleFunc("POST /api/v1/repos/{id}/trash/restore", s.wrap(s.handleTrashRestore))
+
+	// public share links
+	mux.HandleFunc("GET /f/{token}", s.linkRoute)
+	mux.HandleFunc("GET /f/{token}/", s.linkRoute)
+	mux.HandleFunc("POST /f/{token}", s.linkRoute)
+	mux.HandleFunc("POST /f/{token}/", s.linkRoute)
+	mux.HandleFunc("GET /d/{token}", s.linkRoute)
+	mux.HandleFunc("GET /d/{token}/", s.linkRoute)
+	mux.HandleFunc("POST /d/{token}", s.linkRoute)
+	mux.HandleFunc("POST /d/{token}/", s.linkRoute)
+	mux.HandleFunc("GET /s/{token}/raw", s.handleLinkRaw)
+
+	mux.HandleFunc("GET /api/v1/repos/{id}/links", s.wrap(s.handleListLinks))
+	mux.HandleFunc("POST /api/v1/repos/{id}/links", s.wrap(s.handleCreateLink))
+	mux.HandleFunc("DELETE /api/v1/repos/{id}/links/{token}", s.wrap(s.handleDeleteLink))
 
 	mux.Handle("/", s.Assets)
 	return withCommonHeaders(mux)
@@ -288,6 +306,10 @@ func (s *Server) handleListRepos(w http.ResponseWriter, r *http.Request, u *db.U
 		fail(w, http.StatusInternalServerError, "could not list libraries")
 		return
 	}
+	for i := range repos {
+		repos[i].Encrypted = s.Sync.Encrypted(repos[i])
+		repos[i].LibNeedDecrypt = s.repoLocked(repos[i], u)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
 }
 
@@ -400,6 +422,8 @@ func (s *Server) handleRepoStatus(w http.ResponseWriter, r *http.Request, u *db.
 		fail(w, http.StatusNotFound, "library not found")
 		return
 	}
+	repo.Encrypted = s.Sync.Encrypted(repo)
+	repo.LibNeedDecrypt = s.repoLocked(repo, u)
 	writeJSON(w, http.StatusOK, map[string]any{"repo": repo})
 }
 
@@ -816,6 +840,16 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, u *db.Us
 		fail(w, http.StatusInternalServerError, "could not read file object")
 		return
 	}
+	var cipher *repoenc.Cipher
+	if s.Sync.Encrypted(repo) {
+		cipher = s.Sync.Keyring.Get(repo.ID, u.ID)
+		if cipher == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(440)
+			fmt.Fprint(w, `{"error":"这个加密库需要先输入密码"}`)
+			return
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", contentDisposition(parts[len(parts)-1]))
@@ -843,8 +877,14 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, u *db.Us
 	if r.Method == http.MethodHead {
 		return
 	}
-	if _, err := core.ReadRange(s.Obj, repo.ID, f, start, length, w); err != nil {
-		s.Log.Error("download stream", "err", err)
+	var streamErr error
+	if cipher != nil {
+		_, streamErr = writeDecryptedRange(s.Obj, repo.ID, f, cipher, start, length, w)
+	} else {
+		_, streamErr = core.ReadRange(s.Obj, repo.ID, f, start, length, w)
+	}
+	if streamErr != nil {
+		s.Log.Error("download stream", "err", streamErr)
 	}
 }
 

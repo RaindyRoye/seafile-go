@@ -30,8 +30,9 @@ func cmdImport(args []string) error {
 	ccnetPath := fs.String("ccnet", "", "optional path to ccnet.db (accounts)")
 	seahubDSN := fs.String("seahub", "", "optional seahub metadata DSN (group names + membership)")
 	noShares := fs.Bool("no-shares", false, "skip importing user/group shares")
+	noLinks := fs.Bool("no-links", false, "skip importing public share links")
 	tempPw := fs.String("temp-password", "", "set this password on every imported account (otherwise they cannot log in)")
-	includeEnc := fs.Bool("include-encrypted", false, "keep encrypted libraries (their blocks stay client-encrypted)")
+	skipEnc := fs.Bool("skip-encrypted", false, "leave encrypted libraries out (they sync fine otherwise; only blocks are encrypted)")
 	dryRun := fs.Bool("dry-run", false, "report only, write nothing")
 	fs.Parse(args)
 	if *from == "" || *to == "" {
@@ -69,18 +70,19 @@ func cmdImport(args []string) error {
 	}
 
 	res, rows, err := legacy.Import(context.Background(), src, dst, ccnet, legacy.Options{
-		IncludeEncrypted: *includeEnc,
-		TempPassword:     *tempPw,
-		DryRun:           *dryRun,
-		NoSharing:        *noShares,
-		SeahubDB:         seahub,
+		SkipEncrypted: *skipEnc,
+		TempPassword:  *tempPw,
+		DryRun:        *dryRun,
+		NoSharing:     *noShares,
+		NoLinks:       *noLinks,
+		SeahubDB:      seahub,
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("imported %d libraries, skipped %d, created %d accounts\n", res.Repos, res.Skipped, res.CreatedUsers)
-	fmt.Printf("shares: %d user, %d group (%d groups, %d members)\n",
-		res.UserShares, res.GroupShares, res.Groups, res.Members)
+	fmt.Printf("shares: %d user, %d group (%d groups, %d members), %d links\n",
+		res.UserShares, res.GroupShares, res.Groups, res.Members, res.Links)
 	if len(rows) > 0 {
 		fmt.Printf("%-38s %-10s %-8s %s\n", "repo", "files", "size", "name")
 		for _, r := range rows {

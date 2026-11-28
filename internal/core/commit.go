@@ -26,6 +26,19 @@ type Commit struct {
 	DeviceName     string
 	ClientVersion  string
 	Version        int
+
+	// Encryption header of an encrypted library. Seafile keeps this in the
+	// commit itself (common/commit-mgr.c), not in a database column, so a
+	// client that fetches the head commit can unlock the library without
+	// asking the server for anything else.
+	Encrypted     bool
+	EncVersion    int
+	Magic         string
+	EncKey        string // repo key, encrypted with the library password
+	Salt          string
+	PwdHash       string
+	PwdHashAlgo   string
+	PwdHashParams string
 }
 
 // NewCommit builds a commit and derives its id.
@@ -105,6 +118,24 @@ func (c *Commit) Marshal() []byte {
 	} else {
 		w.nullField("second_parent_id")
 	}
+	if c.Encrypted {
+		w.strField("encrypted", "true")
+		w.intField("enc_version", int64(c.EncVersion))
+		if c.Magic != "" {
+			w.strField("magic", c.Magic)
+		}
+		if c.EncKey != "" {
+			w.strField("key", c.EncKey)
+		}
+		if c.Salt != "" {
+			w.strField("salt", c.Salt)
+		}
+		if c.PwdHash != "" {
+			w.strField("pwd_hash", c.PwdHash)
+			w.strField("pwd_hash_algo", c.PwdHashAlgo)
+			w.strField("pwd_hash_params", c.PwdHashParams)
+		}
+	}
 	if c.Version != 0 {
 		w.intField("version", int64(c.Version))
 	}
@@ -130,6 +161,14 @@ func ParseCommit(data []byte) (*Commit, error) {
 		RootID         string `json:"root_id"`
 		SecondParentID string `json:"second_parent_id"`
 		Version        int    `json:"version"`
+		Encrypted      string `json:"encrypted"`
+		EncVersion     int    `json:"enc_version"`
+		Magic          string `json:"magic"`
+		EncKey         string `json:"key"`
+		Salt           string `json:"salt"`
+		PwdHash        string `json:"pwd_hash"`
+		PwdHashAlgo    string `json:"pwd_hash_algo"`
+		PwdHashParams  string `json:"pwd_hash_params"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("commit object: %w", err)
@@ -153,6 +192,14 @@ func ParseCommit(data []byte) (*Commit, error) {
 		DeviceName:     raw.DeviceName,
 		ClientVersion:  raw.ClientVersion,
 		Version:        raw.Version,
+		Encrypted:      raw.Encrypted == "true",
+		EncVersion:     raw.EncVersion,
+		Magic:          raw.Magic,
+		EncKey:         raw.EncKey,
+		Salt:           raw.Salt,
+		PwdHash:        raw.PwdHash,
+		PwdHashAlgo:    raw.PwdHashAlgo,
+		PwdHashParams:  raw.PwdHashParams,
 	}, nil
 }
 

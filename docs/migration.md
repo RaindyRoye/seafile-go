@@ -52,7 +52,7 @@
 行为约定：
 
 - **幂等**：已存在的库、已存在的账号直接跳过，重跑安全；
-- **加密库默认跳过**：块由客户端加密，导进来也是不可读的；要保留元数据加 `--include-encrypted`；
+- **加密库默认导入**：只有文件块是密文（commit 与目录对象是明文），所以列表、同步、校验都能跑；`--skip-encrypted` 才排除；
 - **dry-run 不写任何东西**，但会完整报告将导入多少库、多少账号；
 - 缺 `RepoInfo` 的残库、没有 `master` 分支的库会跳过并告警，不猜。
 
@@ -62,7 +62,7 @@
 - 权限只有 `rw` / `r`，官方若写了 `admin`，在这里折叠成 `rw` 并告警（本服务与官方客户端都只有两级）；
 - 共享目标账号不存在时会顺手创建（否则共享挂不上），并在输出里提示；
 - 组：官方用整数 id，这里映射成 `legacy:<id>` 的稳定字符串；组名与成员来自 seahub 的 `groups_group` / `groups_groupmembership`，没有 `--seahub` 就只建组、不建成员，并明确告警「这个组还没有成员，共享暂时不生效」；
-- 被跳过的库（加密库、head 坏的库）上的共享不会凭空造出来，计入 `skipped`。
+- 被跳过的库（head 坏的库、`--skip-encrypted` 的库）上的共享不会凭空造出来，计入 `skipped`。
 
 ### 密码（已兼容）
 
@@ -76,6 +76,42 @@
 
 所以导入后**用户用原密码就能登录**，不需要重置；`--temp-password` 变成可选（统一发给所有人时用）。
 `"!"` 这类不可用标记会被如实保留，不会伪造一个假哈希。
+
+### 分享链接
+
+取自 seahub 的 `share_fileshare`（token、repo、path、`s_type`、`permission`、密码哈希、到期时间）。
+落成自己的 `share_links` 表，公开地址：
+
+| 类型 | 页面 | 下载 |
+|---|---|---|
+| 文件链接 | `/f/<token>` | `/s/<token>/raw` |
+| 目录链接 | `/d/<token>`（`?p=子目录` 继续下钻） | `/s/<token>/raw?p=子路径` |
+
+- **密码**原样保留：Django 的 `pbkdf2_sha256` 与 `bcrypt_sha256` 都能校验，输对后发一个 HMAC 签名的 cookie（重启失效），不落明文；
+- **权限**折叠成两档：`view_download` 可下载、`view_only` 只给预览，`edit_*` 按可下载处理（本服务没有链接上传）；
+- **到期**照 `expire_date`，过期返回 410；删掉的链接 404；
+- **加密库上的链接跳过并告警**：公开链接没有库密码，服务端解不开；
+- 新链接用 `POST /api/v1/repos/<id>/links` 创建，可带 `password`、`expire_days`、`permission`。
+
+### 加密库
+
+官方把加密头写在 **head commit** 里（`encrypted`、`enc_version`、`magic`、`key`、`salt`，v4 用 `pwd_hash`），不是数据库列，所以导入只要复制对象与 head 就够了。
+
+支持的版本与算法（`internal/repoenc`，与 `common/seafile-crypt.c` 对齐）：
+
+| enc_version | 密钥派生 | 块加密 |
+|---|---|---|
+| 1 | EVP_BytesToKey(SHA1, 固定盐, 2^19 次) | AES-128-CBC |
+| 2 | PBKDF2-SHA256(固定盐 `da9045c3…`, 1000 次)+10 次派生 IV | AES-256-CBC |
+| 3 | PBKDF2-SHA256(仓库盐, 1000 次) | AES-128-ECB |
+| 4 | 同 3，口令校验用 `pwd_hash`（PBKDF2 或 argon2id） | AES-256-CBC |
+
+边界说明：
+
+- **同步**完全走客户端：块由客户端加解密，块 id 是**密文**的 SHA1，服务端只存字节，因此桌面客户端拿到的是原样能力；
+- **网页端可读**：输一次库密码（`POST /api/v1/repos/<id>/unlock`），密钥只在内存里留一小时，之后下载由服务端解密（`Range` 也按明文切）；
+- **网页端写仍禁止**：服务端写会要求把明文重新加密成客户端格式，这块没做，写入一律 403 并提示用客户端；
+- 协议侧还提供 `GET /api2/repos/<id>/?op=checkpassword&magic=…` 与 `POST /api2/repos/<id>/ op=setpassword`，与 seahub 一致。
 
 ## 1.5 对象搬运
 
@@ -137,11 +173,11 @@ GET  /api/v1/repos → 2 libs visible
 
 ## 5. 还没做的
 
-1. **分享链接**（`share_fileshare` / `ShareLink`）与收藏、通知：未导入；
-2. **argon2id**：那是官方**加密库**口令的算法，用户密码不走它；加密库本身仍未支持；
+1. **收藏（`base_userstarredfiles`）、通知、上传链接（`share_uploadlinkshare`）、匿名邮件共享**：未导入；
+2. **加密库的网页端写入**：块级加密写入未做，只读；桌面客户端不受影响；
 3. **回收站**：官方是库内 `/trash` 目录，与这里的 `trash` 表模型不同，迁移后旧回收站不会出现（已删内容仍在对象里，GC 前可手工捞）；
 4. **S3/Ceph 后端**：需要先用官方 `migrate-repo.sh` 把对象落成目录结构，再走 rsync；
-5. **对象搬运编排**：目前是「目录同构、直接 rsync」，还没写成一条命令（含二次增量、断点续传、进度报告）。
+5. **对象搬运编排**：`copy-objects` 已覆盖预热/增量/断点续跑，但还没做「按库校验后自动重试」的编排层。
 
 ## 6. 切流量时的窗口
 

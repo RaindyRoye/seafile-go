@@ -28,6 +28,7 @@ func (s *Server) mountAPI2(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api2/repos/", s.wrapAPI2(s.handleRepoCreate))
 	mux.HandleFunc("GET /api2/repos/{repo}/", s.wrapAPI2(s.handleRepoDetail))
 	mux.HandleFunc("POST /api2/repos/{repo}/", s.wrapAPI2(s.handleRepoRename))
+	mux.HandleFunc("PUT /api2/repos/{repo}/", s.wrapAPI2(s.handleRepoRename))
 	mux.HandleFunc("DELETE /api2/repos/{repo}/", s.wrapAPI2(s.handleRepoDelete))
 	mux.HandleFunc("GET /api2/repos/{repo}/download-info/", s.wrapAPI2(s.handleRepoDownloadInfo))
 	mux.HandleFunc("GET /api2/repo-tokens/", s.wrapAPI2(s.handleRepoTokens))
@@ -146,6 +147,11 @@ func repoShareType(repo *db.Repo) string {
 }
 
 func (s *Server) repoJSON(repo *db.Repo) map[string]any {
+	p := s.EncParams(repo)
+	salt := ""
+	if p.Version >= 3 {
+		salt = p.Salt
+	}
 	return map[string]any{
 		"id":                     repo.ID,
 		"name":                   repo.Name,
@@ -156,11 +162,11 @@ func (s *Server) repoJSON(repo *db.Repo) map[string]any {
 		"last_modified":          time.Unix(repo.MTime, 0).UTC().Format("2006-01-02T15:04:05Z"),
 		"owner":                  repo.Owner,
 		"permission":             repoPerm(repo),
-		"encrypted":              repo.Encrypted,
-		"enc_version":            0,
-		"magic":                  "",
-		"random_key":             "",
-		"salt":                   "",
+		"encrypted":              p.Encrypted,
+		"enc_version":            p.Version,
+		"magic":                  p.Magic,
+		"random_key":             p.Key,
+		"salt":                   salt,
 		"version":                1,
 		"type":                   "repo",
 		"head_commit_id":         repo.Head,
@@ -248,6 +254,18 @@ func (s *Server) handleRepoDetail(w http.ResponseWriter, r *http.Request, u *db.
 		fail(w, http.StatusNotFound, "Library not found.")
 		return
 	}
+	if r.URL.Query().Get("op") == "checkpassword" {
+		s.handleRepoCheckPassword(w, r, repo, u)
+		return
+	}
+	// An encrypted library stays locked until this user supplies its
+	// password once; the official seahub answers 440 in the same situation.
+	if s.Encrypted(repo) && !s.Keyring.Has(repo.ID, u.ID) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(440)
+		fmt.Fprintf(w, `{"detail":"Library password is needed.","repo_id":%q}`, repo.ID)
+		return
+	}
 	writeJSON(w, http.StatusOK, s.repoJSON(repo))
 }
 
@@ -259,11 +277,24 @@ func (s *Server) handleRepoRename(w http.ResponseWriter, r *http.Request, u *db.
 		return
 	}
 	r.ParseForm()
-	if r.Form.Get("op") != "rename" || r.Form.Get("name") == "" {
+	switch r.Form.Get("op") {
+	case "setpassword", "set-password":
+		s.handleRepoSetPassword(w, r, repo, u)
+		return
+	case "rename":
+	default:
 		fail(w, http.StatusBadRequest, "unsupported operation")
 		return
 	}
-	if err := s.Meta.RenameRepo(repoID, repo.Owner, r.Form.Get("name"), r.Form.Get("desc"), time.Now().Unix()); err != nil {
+	name := r.Form.Get("name")
+	if name == "" {
+		name = r.Form.Get("repo_name")
+	}
+	if name == "" {
+		fail(w, http.StatusBadRequest, "name invalid.")
+		return
+	}
+	if err := s.Meta.RenameRepo(repoID, repo.Owner, name, r.Form.Get("desc"), time.Now().Unix()); err != nil {
 		fail(w, http.StatusBadRequest, "rename failed")
 		return
 	}
@@ -299,6 +330,15 @@ func (s *Server) handleRepoDownloadInfo(w http.ResponseWriter, r *http.Request, 
 		fail(w, http.StatusInternalServerError, "token")
 		return
 	}
+	p := s.EncParams(repo)
+	var enc any = ""
+	if p.Encrypted {
+		enc = 1
+	}
+	salt := ""
+	if p.Version >= 3 {
+		salt = p.Salt
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"repo_id":             repo.ID,
 		"repo_name":           repo.Name,
@@ -307,19 +347,19 @@ func (s *Server) handleRepoDownloadInfo(w http.ResponseWriter, r *http.Request, 
 		"repo_size_formatted": fmt.Sprintf("%.1f MB", float64(repo.Size)/1048576),
 		"mtime":               repo.MTime,
 		"last_modified":       time.Unix(repo.MTime, 0).UTC().Format("2006-01-02T15:04:05Z"),
-		"encrypted":           0,
-		"enc_version":         0,
-		"salt":                "",
-		"magic":               "",
-		"random_key":          "",
+		"encrypted":           enc,
+		"enc_version":         p.Version,
+		"salt":                salt,
+		"magic":               p.Magic,
+		"random_key":          p.Key,
 		"repo_version":        1,
 		"head_commit_id":      repo.Head,
 		"permission":          repoPerm(repo),
 		"email":               u.Email,
 		"token":               token,
-		"pwd_hash":            "",
-		"pwd_hash_algo":       "",
-		"pwd_hash_params":     "",
+		"pwd_hash":            p.PwdHash,
+		"pwd_hash_algo":       p.PwdHashAlgo,
+		"pwd_hash_params":     p.PwdHashParams,
 		"relay_id":            "",
 		"relay_addr":          "",
 		"relay_port":          "",

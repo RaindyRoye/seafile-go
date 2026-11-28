@@ -206,6 +206,10 @@ type Repo struct {
 	// and admins always see "rw"; a share can downgrade the viewer to "r".
 	Perm      string `json:"permission"`
 	ShareType string `json:"share_type,omitempty"` // "personal" | "s-group" | "s-user"
+
+	// LibNeedDecrypt is a view-level flag for an encrypted library whose
+	// password this user has not supplied yet.
+	LibNeedDecrypt bool `json:"lib_need_decrypt,omitempty"`
 }
 
 // CreateRepo inserts a library.

@@ -167,7 +167,9 @@ func TestTrashLifecycle(t *testing.T) {
 	// purge
 	rec, _ = do(t, h, tok, http.MethodGet, fmt.Sprintf("/api/v1/repos/%s/trash", repo), nil, "")
 	var list2 struct {
-		Entries []struct{ ID string `json:"id"` } `json:"entries"`
+		Entries []struct {
+			ID string `json:"id"`
+		} `json:"entries"`
 	}
 	json.Unmarshal(rec.Body.Bytes(), &list2)
 	if len(list2.Entries) != 0 {

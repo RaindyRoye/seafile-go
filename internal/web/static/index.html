@@ -306,7 +306,7 @@ async function loadRepos() {
   box.innerHTML = state.repos.map(x => `
     <div class="repo" data-id="${esc(x.id)}">
       ${ICON_DIR}
-      <div class="meta"><div>${esc(x.name)}${x.permission === 'r' ? ' <span class="ro">只读</span>' : ''}</div>
+      <div class="meta"><div>${esc(x.name)}${x.encrypted ? ' 🔒' : ''}${x.permission === 'r' ? ' <span class="ro">只读</span>' : ''}${x.lib_need_decrypt ? ' <span class="ro">待解锁</span>' : ''}</div>
         <span>${fmtSize(x.size)} · ${x.files} 个文件${x.share_type === 'shared' ? ' · 共享给我' : ''}</span></div>
     </div>`).join('') || `<div style="padding:14px;color:var(--muted);font-size:12px">还没有资料库，点右上角 + 新建</div>`;
   box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
@@ -348,6 +348,15 @@ $('#newRepo').addEventListener('click', async () => {
 
 async function openRepo(id) {
   const repo = state.repos.find(x => x.id === id) || (await api('/repos/' + id + '/status')).repo;
+  if (repo.encrypted && repo.lib_need_decrypt) {
+    const pw = prompt(`「${repo.name}」是加密库，请输入库密码`);
+    if (!pw) return;
+    try {
+      await api(`/repos/${id}/unlock`, { method: 'POST', body: JSON.stringify({ password: pw }) });
+      toast('加密库已解锁（一小时有效）');
+      repo.lib_need_decrypt = false;
+    } catch (err) { toast('密码不正确'); return; }
+  }
   state.repo = repo;
   state.path = '/';
   state.view = 'files';
@@ -403,7 +412,7 @@ async function loadDir() {
     return;
   }
 
-  const canWrite = state.repo.permission !== 'r';
+  const canWrite = state.repo.permission !== 'r' && !state.repo.encrypted;
   const owns = state.repo.share_type !== 'shared';
   $('#btnShare').style.display = owns ? '' : 'none';
   $('#btnTrash').style.display = owns ? '' : 'none';
@@ -424,6 +433,7 @@ async function loadDir() {
       <td class="num">${fmtTime(e.mtime)}</td>
       <td class="act">
         ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
+        ${state.repo.permission !== 'r' ? '<button class="ghost" data-a="share">链接</button>' : ''}
         ${canWrite ? '<button class="ghost" data-a="rename">重命名</button><button class="ghost danger" data-a="delete">删除</button>' : ''}
       </td>
     </tr>`).join('');
@@ -446,8 +456,24 @@ async function loadDir() {
       if (a === 'history') showHistory(joinPath(state.path, name));
       if (a === 'rename') renameEntry(name, type);
       if (a === 'delete') deleteEntry(name, type);
+      if (a === 'share') shareEntry(name, type);
     }));
   });
+}
+
+async function shareEntry(name, type) {
+  if (!state.repo) return;
+  const pw = prompt('给链接设一个密码（留空则任何人可访问）', '');
+  if (pw === null) return;
+  try {
+    const r = await api(`/repos/${state.repo.id}/links`, {
+      method: 'POST',
+      body: JSON.stringify({ path: joinPath(state.path, name), password: pw })
+    });
+    const full = location.origin + r.url;
+    try { await navigator.clipboard.writeText(full); toast('链接已复制：' + full); }
+    catch (err) { prompt('分享链接（手动复制）', full); }
+  } catch (err) { toast(err.message); }
 }
 
 function joinPath(base, name) {
@@ -488,7 +514,7 @@ async function loadTrash() {
       <span>共 ${entries.length} 项，删除后保留 ${data.retention_days} 天</span>
       <button class="ghost danger" id="btnEmptyTrash">清空回收站</button>
     </div>`;
-  const canWrite = state.repo.permission !== 'r';
+  const canWrite = state.repo.permission !== 'r' && !state.repo.encrypted;
   const owns = state.repo.share_type !== 'shared';
   $('#btnShare').style.display = owns ? '' : 'none';
   $('#btnTrash').style.display = owns ? '' : 'none';

@@ -27,9 +27,10 @@ import (
 
 // Options tunes the import.
 type Options struct {
-	// IncludeEncrypted keeps encrypted libraries in the list. Their blocks are
-	// encrypted by the client, so they will be visible but unreadable.
-	IncludeEncrypted bool
+	// SkipEncrypted drops encrypted libraries. They are imported by default:
+	// only their blocks are encrypted (commits and directory objects stay
+	// plain), so sync and listing work; see internal/repoenc.
+	SkipEncrypted bool
 	// TempPassword, when set, is hashed into every imported account so people
 	// can log in immediately. Without it imported accounts have unusable
 	// hashes: the official password format is not portable, so those users must
@@ -39,6 +40,8 @@ type Options struct {
 	DryRun bool
 	// NoSharing skips the SharedRepo / RepoGroup import.
 	NoSharing bool
+	// NoLinks skips the share_fileshare import.
+	NoLinks bool
 	// SeahubDB is the optional seahub database, used for group names and
 	// membership. Sharing itself lives in the seafile database.
 	SeahubDB *sql.DB
@@ -54,6 +57,7 @@ type Result struct {
 	GroupShares    int
 	Groups         int
 	Members        int
+	Links          int
 	Warnings       []string
 }
 
@@ -95,10 +99,10 @@ func Import(ctx context.Context, src *sql.DB, dest *db.Store, ccnet *sql.DB, opt
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %v", rid, err))
 			continue
 		}
-		if row.Encrypted && !opts.IncludeEncrypted {
+		if row.Encrypted && opts.SkipEncrypted {
 			res.Skipped++
 			res.EncryptedRepos++
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%s %q: encrypted library skipped", rid, row.Name))
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s %q: encrypted library skipped (--skip-encrypted)", rid, row.Name))
 			continue
 		}
 
@@ -132,6 +136,16 @@ func Import(ctx context.Context, src *sql.DB, dest *db.Store, ccnet *sql.DB, opt
 		res.Repos++
 		rows = append(rows, RepoRow{ID: rid, Name: row.Name, Owner: row.OwnerEmail,
 			Head: row.Head, Size: row.Size, Files: row.Files})
+	}
+
+	if !opts.NoLinks && opts.SeahubDB != nil {
+		ls, err := ImportLinks(ctx, opts.SeahubDB, dest)
+		if err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("share links: %v", err))
+		} else {
+			res.Links = ls.Imported
+			res.Warnings = append(res.Warnings, ls.Warnings...)
+		}
 	}
 
 	if !opts.NoSharing {

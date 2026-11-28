@@ -18,6 +18,13 @@ import (
 // writeAllowed is the single gate every mutating handler goes through. The
 // owner and admins always pass; a share passes only when it is read-write.
 func writeAllowed(w http.ResponseWriter, repo *db.Repo, u *db.User) bool {
+	if repo.Encrypted {
+		// Writing would mean encrypting blocks server-side. Until that exists,
+		// an encrypted library is read-only here; the desktop client holds the
+		// key itself and stays fully writable.
+		fail(w, http.StatusForbidden, "加密库在网页端为只读，请用桌面客户端修改")
+		return false
+	}
 	if u.IsAdmin || repo.Owner == u.ID || repo.Perm == db.PermRW {
 		return true
 	}

@@ -69,7 +69,9 @@ func TestSharePermissions(t *testing.T) {
 	}
 	rec, _ = do(t, h, bobTok, http.MethodGet, "/api/v1/repos", nil, "")
 	var list struct {
-		Repos []struct{ ID string `json:"id"` } `json:"repos"`
+		Repos []struct {
+			ID string `json:"id"`
+		} `json:"repos"`
 	}
 	json.Unmarshal(rec.Body.Bytes(), &list)
 	if len(list.Repos) != 0 {
@@ -180,7 +182,9 @@ func TestGroupShare(t *testing.T) {
 		t.Fatalf("create group: %d %s", rec.Code, rec.Body.String())
 	}
 	var g struct {
-		Group struct{ ID string `json:"id"` } `json:"group"`
+		Group struct {
+			ID string `json:"id"`
+		} `json:"group"`
 	}
 	json.Unmarshal(rec.Body.Bytes(), &g)
 	gid := g.Group.ID

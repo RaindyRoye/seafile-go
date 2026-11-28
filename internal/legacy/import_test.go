@@ -7,9 +7,13 @@ package legacy
 
 import (
 	"context"
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"seafile-go/internal/repoenc"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +79,8 @@ func makeRepo(t *testing.T, st store.Store, repoID string) (string, core.TreeSta
 	return c.ComputeID(), stats
 }
 
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
 func bytesRepeat(s string, n int) []byte {
 	b := make([]byte, 0, len(s)*n)
 	for i := 0; i < n; i++ {
@@ -128,11 +134,28 @@ func TestImportOfficialSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Repos != 1 || len(rows) != 1 {
-		t.Fatalf("expected one imported library, got %+v", res)
+	if res.Repos != 2 || len(rows) != 2 {
+		t.Fatalf("expected both libraries (encrypted included by default), got %+v", res)
 	}
-	if res.EncryptedRepos != 1 {
-		t.Fatalf("encrypted library should be skipped and counted: %+v", res)
+	encRepo, err := dst.RepoByID(encID, "", true)
+	if err != nil {
+		t.Fatalf("encrypted library not imported: %v", err)
+	}
+	if !encRepo.Encrypted {
+		t.Fatal("encrypted flag not carried over")
+	}
+	// --skip-encrypted still leaves it out, when someone wants that
+	dst2, err := db.Open(filepath.Join(t.TempDir(), "meta2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst2.Close()
+	res2, _, err := Import(context.Background(), src, dst2, nil, Options{SkipEncrypted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.EncryptedRepos == 0 || res2.Repos == 0 {
+		t.Fatalf("skip-encrypted should report the skipped library: %+v", res2)
 	}
 
 	got, err := dst.RepoByID(plainID, "", true)
@@ -166,7 +189,7 @@ func TestImportOfficialSchema(t *testing.T) {
 	}
 
 	// a second run must be a no-op, not a duplicate
-	res2, _, err := Import(context.Background(), src, dst, nil, Options{})
+	res2, _, err = Import(context.Background(), src, dst, nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,5 +394,178 @@ func TestImportSharing(t *testing.T) {
 	// shares on a skipped library must not appear
 	if _, err := dst.RepoPerm("99999999-9999-9999-9999-999999999999", bob.ID, false); err == nil {
 		t.Fatal("permission resolved for a library that does not exist")
+	}
+}
+
+func TestImportShareLinks(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.NewLocal(filepath.Join(dir, "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetRelaxed(true)
+	repoID := "66666666-6666-6666-6666-666666666666"
+	head, stats := makeRepo(t, st, repoID)
+
+	src := openSQLite(t, filepath.Join(dir, "seafile.db"), officialFixture)
+	defer src.Close()
+	for _, q := range []string{
+		`INSERT INTO Repo(repo_id) VALUES("` + repoID + `")`,
+		`INSERT INTO RepoOwner(repo_id, owner_id) VALUES("` + repoID + `", "alice@test")`,
+		`INSERT INTO Branch(name, repo_id, commit_id) VALUES('master', "` + repoID + `", "` + head + `")`,
+		`INSERT INTO RepoInfo(repo_id,name,update_time,version,is_encrypted,last_modifier) VALUES("` + repoID + `", '链接库', 1700000000, 1, 0, 'alice@test')`,
+		`INSERT INTO RepoSize(repo_id, size, head_id) VALUES("` + repoID + `", ` + itoa(stats.Bytes) + `, "` + head + `")`,
+		`INSERT INTO RepoFileCount(repo_id, file_count) VALUES("` + repoID + `", ` + itoa(stats.Files) + `)`,
+	} {
+		if _, err := src.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seahub := openSQLite(t, filepath.Join(dir, "seahub.db"), `
+		CREATE TABLE share_fileshare (id INTEGER PRIMARY KEY, username TEXT, repo_id TEXT, path TEXT,
+			token TEXT, ctime TEXT, view_cnt INTEGER, s_type TEXT, password TEXT, expire_date TEXT,
+			permission TEXT, user_scope TEXT, authed_details TEXT, description TEXT);
+		INSERT INTO share_fileshare VALUES (1, 'alice@test', '`+repoID+`', '/a.txt', 'tok-open', '2024-01-01 10:00:00', 0, 'f', NULL, NULL, 'view_download', 'all_users', '', '');
+		INSERT INTO share_fileshare VALUES (2, 'alice@test', '`+repoID+`', '/docs', 'tok-dir', '2024-01-02 10:00:00', 0, 'd', 'pbkdf2_sha256$1200$s4lts4lt$71ESBMvxsYPdKePHZPp2BYEod8hsD58RZE+TX7miWqw=', NULL, 'view_only', 'all_users', '', '目录');
+		INSERT INTO share_fileshare VALUES (3, 'alice@test', '`+repoID+`', '/missing.txt', 'tok-gone', '2024-01-03 10:00:00', 0, 'f', NULL, NULL, 'view_download', 'all_users', '', '');
+	`)
+	defer seahub.Close()
+
+	dst, err := db.Open(filepath.Join(dir, "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+
+	res, _, err := Import(context.Background(), src, dst, nil, Options{SeahubDB: seahub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Links != 3 {
+		t.Fatalf("expected 3 links, got %d (%v)", res.Links, res.Warnings)
+	}
+
+	open, err := dst.LinkByToken("tok-open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open.Kind != "f" || open.Path != "/a.txt" || open.Permission != db.PermViewDownload {
+		t.Fatalf("open link mapped wrong: %+v", open)
+	}
+
+	dirLink, err := dst.LinkByToken("tok-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirLink.Kind != "d" || dirLink.Permission != db.PermViewOnly || dirLink.Passwd == "" {
+		t.Fatalf("dir link mapped wrong: %+v", dirLink)
+	}
+	if dirLink.CTime == 0 {
+		t.Fatalf("ctime was not parsed: %+v", dirLink)
+	}
+	if !auth.VerifyDjangoPassword(dirLink.Passwd, "LinkPass1") {
+		t.Fatal("imported password hash does not verify")
+	}
+
+	// re-running the import must not duplicate links
+	res2, _, err := Import(context.Background(), src, dst, nil, Options{SeahubDB: seahub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Links != 0 {
+		t.Fatalf("second run duplicated links: %+v", res2)
+	}
+}
+
+func TestImportEncryptedLibraryKeepsItsHead(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.NewLocal(filepath.Join(dir, "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetRelaxed(true)
+	repoID := "77777777-7777-7777-7777-777777777777"
+
+	// build the library the way the client does: metadata in the clear,
+	// one block encrypted, its id being the SHA1 of the ciphertext
+	params := repoenc.Params{Encrypted: true, Version: 2,
+		Magic: "1111111111111111111111111111111111111111111111111111111111111111",
+		Key:   "222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
+		Salt:  ""}
+	_ = params // key material is only needed to produce a plausible commit here
+
+	plain := []byte("encrypted file content")
+	cipherText := append([]byte{0xde, 0xad, 0xbe, 0xef}, plain...) // stand-in ciphertext
+	sum := sha1.Sum(cipherText)
+	blockID := hex.EncodeToString(sum[:])
+	if err := st.Put(store.Blocks, repoID, blockID, cipherText); err != nil {
+		t.Fatal(err)
+	}
+	f := &core.File{BlockIDs: []string{blockID}, Size: int64(len(plain)), Version: 1}
+	if err := core.SaveFileObject(st, repoID, f); err != nil {
+		t.Fatal(err)
+	}
+	d := &core.Dir{Entries: []core.Dirent{{ID: f.ID(), Mode: core.ModeFile, Name: "c.bin",
+		Mtime: 1700000000, Modifier: "alice@test", Size: int64(len(plain)), IsRegular: true}}, Version: 1}
+	d.Sort()
+	rootID, err := core.SaveDirObject(st, repoID, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := int64(1700000000)
+	c := core.NewCommit(rootID, repoID, "alice@test", "alice", "encrypted", now, "", "加密库", "")
+	c.Encrypted = true
+	c.EncVersion = 2
+	c.Magic = params.Magic
+	c.EncKey = params.Key
+	c.CommitID = c.ComputeID()
+	if err := core.SaveCommit(st, c); err != nil {
+		t.Fatal(err)
+	}
+
+	src := openSQLite(t, filepath.Join(dir, "seafile.db"), officialFixture)
+	defer src.Close()
+	for _, q := range []string{
+		`INSERT INTO Repo(repo_id) VALUES("` + repoID + `")`,
+		`INSERT INTO RepoOwner(repo_id, owner_id) VALUES("` + repoID + `", "alice@test")`,
+		`INSERT INTO Branch(name, repo_id, commit_id) VALUES('master', "` + repoID + `", "` + c.CommitID + `")`,
+		`INSERT INTO RepoInfo(repo_id,name,update_time,version,is_encrypted,last_modifier) VALUES("` + repoID + `", '加密库', 1700000000, 1, 1, 'alice@test')`,
+		`INSERT INTO RepoSize(repo_id, size, head_id) VALUES("` + repoID + `", 22, "` + c.CommitID + `")`,
+		`INSERT INTO RepoFileCount(repo_id, file_count) VALUES("` + repoID + `", 1)`,
+	} {
+		if _, err := src.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dst, err := db.Open(filepath.Join(dir, "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	res, _, err := Import(context.Background(), src, dst, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Repos != 1 {
+		t.Fatalf("encrypted library should be imported by default: %+v", res)
+	}
+	got, err := dst.RepoByID(repoID, "", true)
+	if err != nil || !got.Encrypted {
+		t.Fatalf("encrypted flag lost: %+v %v", got, err)
+	}
+	// the head commit still carries the encryption header, which is what the
+	// client reads to unlock the library
+	raw, err := st.Get(store.Commits, repoID, got.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := core.ParseCommit(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parsed.Encrypted || parsed.EncVersion != 2 || parsed.Magic != params.Magic || parsed.EncKey != params.Key {
+		t.Fatalf("encryption header not preserved: %+v", parsed)
 	}
 }

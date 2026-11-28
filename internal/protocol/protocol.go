@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"seafile-go/internal/db"
+	"seafile-go/internal/repoenc"
 	"seafile-go/internal/store"
 )
 
@@ -23,6 +24,8 @@ type Server struct {
 	Meta *db.Store
 	Obj  *store.Local
 	Log  *slog.Logger
+
+	Keyring *repoenc.Keyring // unlocked libraries, per user, in memory only
 
 	lockMu sync.Mutex
 	locks  map[string]*sync.Mutex
@@ -36,7 +39,8 @@ func New(meta *db.Store, obj *store.Local, log *slog.Logger, lockFn func(string)
 	if lockFn == nil {
 		lockFn = nil
 	}
-	s := &Server{Meta: meta, Obj: obj, Log: log, locks: map[string]*sync.Mutex{}}
+	s := &Server{Meta: meta, Obj: obj, Log: log, locks: map[string]*sync.Mutex{},
+		Keyring: repoenc.NewKeyring()}
 	s.lockFn = lockFn
 	return s
 }

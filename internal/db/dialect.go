@@ -90,6 +90,21 @@ CREATE TABLE IF NOT EXISTS repo_shares (
   PRIMARY KEY (repo_id, share_type, target_id)
 );
 CREATE INDEX IF NOT EXISTS idx_repo_shares_target ON repo_shares(share_type, target_id);
+CREATE TABLE IF NOT EXISTS share_links (
+  id         TEXT PRIMARY KEY,
+  token      TEXT NOT NULL UNIQUE,
+  repo_id    TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  kind       TEXT NOT NULL,          -- 'f' or 'd'
+  creator    TEXT NOT NULL,
+  permission TEXT NOT NULL,          -- 'view_download' | 'view_only'
+  passwd     TEXT NOT NULL DEFAULT '', -- Django password hash, '' when open
+  expire_at  INTEGER NOT NULL DEFAULT 0,
+  view_cnt   INTEGER NOT NULL DEFAULT 0,
+  ctime      INTEGER NOT NULL,
+  description TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_share_links_repo ON share_links(repo_id);
 `
 
 const schemaMySQL = `
@@ -179,6 +194,23 @@ CREATE TABLE IF NOT EXISTS repo_shares (
   ctime      BIGINT      NOT NULL,
   PRIMARY KEY (repo_id, share_type, target_id),
   KEY idx_repo_shares_target (share_type, target_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS share_links (
+  id          VARCHAR(64)  NOT NULL,
+  token       VARCHAR(64)  NOT NULL,
+  repo_id     VARCHAR(64)  NOT NULL,
+  path        TEXT         NOT NULL,
+  kind        VARCHAR(1)   NOT NULL,
+  creator     VARCHAR(64)  NOT NULL,
+  permission  VARCHAR(32)  NOT NULL,
+  passwd      VARCHAR(255) NOT NULL DEFAULT '',
+  expire_at   BIGINT       NOT NULL DEFAULT 0,
+  view_cnt    BIGINT       NOT NULL DEFAULT 0,
+  ctime       BIGINT       NOT NULL,
+  description TEXT         NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_share_links_token (token),
+  KEY idx_share_links_repo (repo_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 `
 
