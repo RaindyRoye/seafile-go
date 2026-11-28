@@ -27,6 +27,7 @@ commands:
   useradd  create an account
   import   copy metadata from an existing Seafile install
   verify   walk every library head and check the objects are present
+  copy-objects  mirror blocks/fs/commits between two object stores (idempotent)
   migrate  rewrite legacy raw fs objects to the compressed layout
   gc       reclaim unreachable objects (run with the server stopped)
   serve    start the HTTP server (web UI + REST API)
@@ -60,6 +61,8 @@ func main() {
 		err = cmdImport(os.Args[2:])
 	case "verify":
 		err = cmdVerify(os.Args[2:])
+	case "copy-objects":
+		err = cmdCopyObjects(os.Args[2:])
 	case "serve":
 		err = cmdServe(os.Args[2:])
 	default:

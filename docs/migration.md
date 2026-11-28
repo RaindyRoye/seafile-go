@@ -64,14 +64,30 @@
 - 组：官方用整数 id，这里映射成 `legacy:<id>` 的稳定字符串；组名与成员来自 seahub 的 `groups_group` / `groups_groupmembership`，没有 `--seahub` 就只建组、不建成员，并明确告警「这个组还没有成员，共享暂时不生效」；
 - 被跳过的库（加密库、head 坏的库）上的共享不会凭空造出来，计入 `skipped`。
 
-### 密码
+### 密码（已兼容）
 
-官方用户密码是 `pbkdf2_sha256` / `argon2id`，与这里的 bcrypt 不同，**没有做哈希格式兼容**（格式随 ccnet 版本变，硬猜容易做出「看起来能登、其实全错」的迁移）。因此：
+官方 ccnet 写用户的三种哈希现在都能校验（`common/user-mgr.c`）：
 
-- 不给 `--temp-password`：账号导入但无法登录，输出会明确告警；
-- 给 `--temp-password`：所有导入账号统一设成这个密码，管理员登录后逐个改。
+| 形式 | 算法 | 处理 |
+|---|---|---|
+| `PBKDF2SHA256$<iter>$<salt hex>$<hash hex>` | PBKDF2-HMAC-SHA256，32 字节盐、32 字节密钥 | 直接校验，原样保留 |
+| 64 位 hex | SHA256(password + 固定盐 `db9145c306c7cc26`) | 校验通过后**在登录时升级为 bcrypt** |
+| 40 位 hex | SHA1(password) | 同上 |
 
-这是有意保守的选择，比假装兼容安全。
+所以导入后**用户用原密码就能登录**，不需要重置；`--temp-password` 变成可选（统一发给所有人时用）。
+`"!"` 这类不可用标记会被如实保留，不会伪造一个假哈希。
+
+## 1.5 对象搬运
+
+```bash
+./bin/seafile-server copy-objects --from /opt/seafile/seafile-data --to /srv/seafile     --jobs 4 [--dry-run] [--kinds blocks,fs,commits]
+```
+
+- 源可以是官方 `seafile-data`（自动识别 `storage/`）、本服务的数据目录（识别 `objects/`），或直接给对象根目录；
+- 目标已存在且大小一致就跳过：**幂等**，预热、增量、断点续跑都是同一条命令；
+- 先写 `.tmp` 再 rename，中断不会留下“看起来完整”的短对象；
+- 每 2 秒打一次进度（文件数/B/失败数），`--dry-run` 只统计不写；
+- 按库并行（`--jobs`）。
 
 ## 3. 校验
 
@@ -103,10 +119,26 @@ warning: group 9 (同德教研组) has no imported members: … 共享暂时不�
 - 重跑 import 全部跳过；`--dry-run` 零写入；
 - `verify`：`ok`，文件数与字节数和源库一致。
 
+对象搬运 + 原密码登录（同一套真实数据）：
+
+```
+copy-objects --from /tmp/sfdata --to /tmp/newdata/objects --jobs 4
+copied 136 files (9.2 MiB), skipped 0, failed 0 in 0.0s
+
+import --from 官方夹具 --db 新库 --ccnet 带 PBKDF2SHA256 哈希的 ccnet.db
+imported 2 libraries, skipped 0, created 1 accounts
+
+serve --data /tmp/newdata --db 新库
+POST /api/v1/auth/login  {"email":"admin@local","password":"OfficialPass1"}  → 200
+GET  /api/v1/repos → 2 libs visible
+```
+
+即：对象复制后的副本上，用**原来的密码**登录、看到库、`verify` 全绿——迁移闭环成立。
+
 ## 5. 还没做的
 
 1. **分享链接**（`share_fileshare` / `ShareLink`）与收藏、通知：未导入；
-2. **密码格式兼容**：见上，目前靠 `--temp-password` + 重置；
+2. **argon2id**：那是官方**加密库**口令的算法，用户密码不走它；加密库本身仍未支持；
 3. **回收站**：官方是库内 `/trash` 目录，与这里的 `trash` 表模型不同，迁移后旧回收站不会出现（已删内容仍在对象里，GC 前可手工捞）；
 4. **S3/Ceph 后端**：需要先用官方 `migrate-repo.sh` 把对象落成目录结构，再走 rsync；
 5. **对象搬运编排**：目前是「目录同构、直接 rsync」，还没写成一条命令（含二次增量、断点续传、进度报告）。

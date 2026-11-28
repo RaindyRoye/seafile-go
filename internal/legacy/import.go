@@ -307,9 +307,17 @@ func importUsers(ctx context.Context, ccnet *sql.DB, dest *db.Store, opts Option
 		if err != nil {
 			return created, warnings, err
 		}
-		hash, err := passwordHash(opts.TempPassword)
-		if err != nil {
-			return created, warnings, err
+		hash := strings.TrimSpace(pwd)
+		if opts.TempPassword != "" {
+			hash, err = passwordHash(opts.TempPassword)
+			if err != nil {
+				return created, warnings, err
+			}
+		} else if !auth.OfficialHashUsable(hash) {
+			// keep the official value (usually "!") rather than inventing a
+			// hash: an unusable marker is honest, a fake one is a lie
+			hash = "!"
+			warnings = append(warnings, fmt.Sprintf("%s: stored password is not a recognised hash; account needs a reset", email))
 		}
 		u := &db.User{ID: uid, Email: email, Name: nameFromEmail(email),
 			Passwd: hash, IsAdmin: staff.Int64 != 0}
@@ -320,7 +328,7 @@ func importUsers(ctx context.Context, ccnet *sql.DB, dest *db.Store, opts Option
 		created++
 	}
 	if opts.TempPassword == "" && created > 0 {
-		warnings = append(warnings, fmt.Sprintf("%d accounts imported with unusable password hashes; re-provision or re-run with --temp-password", created))
+		warnings = append(warnings, fmt.Sprintf("%d accounts keep their own password hashes (legacy ones are upgraded to bcrypt on first login)", created))
 	}
 	return created, warnings, rows.Err()
 }
@@ -346,9 +354,12 @@ func tableColumns(ctx context.Context, d *sql.DB, table string) (map[string]bool
 	return out, rows.Err()
 }
 
+// passwordHash prepares the password for accounts that have none of their own
+// (library owners created during import, share targets). Without --temp-password
+// the account gets the official unusable marker instead of a guessable hash.
 func passwordHash(temp string) (string, error) {
 	if temp == "" {
-		temp = "imported-account-cannot-log-in"
+		return "!", nil
 	}
 	return auth.HashPassword(temp)
 }

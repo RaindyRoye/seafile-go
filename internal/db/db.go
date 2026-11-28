@@ -128,6 +128,13 @@ func (s *Store) UserByID(id string) (*User, error) {
 	return scanUser(row)
 }
 
+// UpdatePassword replaces an account's stored hash (used when a legacy
+// official hash is upgraded to bcrypt on login).
+func (s *Store) UpdatePassword(userID, hash string) error {
+	_, err := s.db.Exec(`UPDATE users SET passwd=? WHERE id=?`, hash, userID)
+	return err
+}
+
 // CountUsers reports how many accounts exist (used for first-run admin setup).
 func (s *Store) CountUsers() (int, error) {
 	var n int

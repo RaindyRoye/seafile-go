@@ -227,11 +227,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.Meta.UserByEmail(email)
-	if err != nil || auth.CheckPassword(u.Passwd, req.Password) != nil {
+	if err != nil || u == nil {
+		s.limiter.Fail(email)
+		fail(w, http.StatusUnauthorized, "email or password is incorrect")
+		return
+	}
+	// legacy official hashes verify here and are rewritten to bcrypt once
+	newHash, perr := auth.CheckAndUpgrade(u.Passwd, req.Password)
+	if perr != nil {
 		s.limiter.Fail(email)
 		// same message for both cases: do not leak which emails exist
 		fail(w, http.StatusUnauthorized, "email or password is incorrect")
 		return
+	}
+	if newHash != "" {
+		_ = s.Meta.UpdatePassword(u.ID, newHash)
 	}
 	s.limiter.Reset(email)
 

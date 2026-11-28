@@ -26,14 +26,6 @@ func HashPassword(pw string) (string, error) {
 	return string(b), err
 }
 
-// CheckPassword verifies a password against a stored hash.
-func CheckPassword(hash, pw string) error {
-	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)); err != nil {
-		return ErrBadPassword
-	}
-	return nil
-}
-
 // ValidatePassword enforces a minimal policy: >= 8 chars, at least one
 // letter and one digit. Deliberately permissive — this is not a public
 // internet service, and hard policies annoy the people who run it.
