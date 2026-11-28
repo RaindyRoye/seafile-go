@@ -58,12 +58,15 @@ func (d *Dir) Marshal() []byte {
 		w.open()
 		w.strField("id", e.ID)
 		w.intField("mode", int64(e.Mode))
-		if e.IsRegular {
+		// Seafile writes modifier/size only for non-directory dirents; the
+		// unix mode is the authority, so a stale IsRegular flag cannot emit
+		// a half-formed entry
+		if !e.IsDir() {
 			w.strField("modifier", e.Modifier)
 		}
 		w.intField("mtime", e.Mtime)
 		w.strField("name", e.Name)
-		if e.IsRegular {
+		if !e.IsDir() {
 			w.intField("size", e.Size)
 		}
 		w.close()

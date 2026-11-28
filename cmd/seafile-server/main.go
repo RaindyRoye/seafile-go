@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"seafile-go/internal/chunker"
 	"seafile-go/internal/core"
+	"seafile-go/internal/db"
 	"seafile-go/internal/store"
 )
 
@@ -46,6 +48,8 @@ func main() {
 		err = cmdFsck(os.Args[2:])
 	case "useradd":
 		err = cmdUserAdd(os.Args[2:])
+	case "migrate":
+		err = cmdMigrate(os.Args[2:])
 	case "serve":
 		err = cmdServe(os.Args[2:])
 	default:
@@ -197,5 +201,65 @@ func cmdFsck(args []string) error {
 	if len(rep.Missing) > 0 {
 		return fmt.Errorf("repository has missing objects")
 	}
+	return nil
+}
+
+// cmdMigrate rewrites legacy raw fs objects into Seafile's compressed layout so
+// libraries created before M2 can be served to the official client. Object ids
+// hash the uncompressed JSON, so nothing re-references.
+func cmdMigrate(args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
+	dataDir := fs.String("data", "", "data directory (contains meta.db and objects)")
+	fs.Parse(args)
+	if *dataDir == "" {
+		return fmt.Errorf("--data is required")
+	}
+
+	st, err := openStore(filepath.Join(*dataDir, "objects"))
+	if err != nil {
+		return err
+	}
+	meta, err := db.Open(filepath.Join(*dataDir, "meta.db"))
+	if err != nil {
+		return err
+	}
+	defer meta.Close()
+
+	repos, err := meta.ListRepos("", true)
+	if err != nil {
+		return err
+	}
+
+	var migrated, skipped int
+	for _, repo := range repos {
+		err := st.Walk(store.Fs, repo.ID, func(id string, _ int64) error {
+			raw, err := st.Get(store.Fs, repo.ID, id)
+			if err != nil {
+				return err
+			}
+			if core.IsCompressedFS(raw) {
+				skipped++
+				return nil
+			}
+			plain := raw
+			if core.FSObjectDigest(plain) != id {
+				fmt.Printf("  !! %s: id does not match content, left alone\n", id)
+				return nil
+			}
+			zip, err := core.CompressFSForMigrate(plain)
+			if err != nil {
+				return err
+			}
+			if err := st.Rewrite(store.Fs, repo.ID, id, zip); err != nil {
+				return err
+			}
+			migrated++
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("repo %s: %w", repo.ID, err)
+		}
+	}
+	fmt.Printf("migrated %d fs objects, %d already compressed\n", migrated, skipped)
 	return nil
 }

@@ -1,7 +1,8 @@
 # seafile-go
 
 用 Go 重写 Seafile 服务端。M0 完成**同步引擎地基**（内容定义分块、内容寻址对象、commit DAG、树遍历、完整性校验）；
-M1 完成**Web 端**（账号、库管理、目录/文件 CRUD、流式切块上传与 Range 下载、版本历史与恢复、内嵌前端）。
+M1 完成**Web 端**（账号、库管理、目录/文件 CRUD、流式切块上传与 Range 下载、版本历史与恢复、内嵌前端）；
+M2 完成**官方客户端兼容**（`/api2` 认证链 + `/seafhttp` 二进制同步协议，官方 seaf-daemon 8.0.5 实测双向同步）。
 
 ## 当前状态
 
@@ -9,7 +10,7 @@ M1 完成**Web 端**（账号、库管理、目录/文件 CRUD、流式切块上
 |---|---|
 | M0 引擎 | ✅ 完成 |
 | M1 Web 端 | ✅ 完成 |
-| M2 官方客户端同步协议 | 待开工 |
+| M2 官方客户端同步协议 | ✅ 完成（真机联调通过） |
 
 ## 快速验证
 
@@ -40,9 +41,15 @@ diff -r ./src ./out
 ./bin/seafile-server serve --data ./data --addr 127.0.0.1:8082 \
   --admin-email admin@local --admin-password admin1234 --admin-name 管理员
 
-# 7. 端到端验收（30 项断言，需要 jq）
+# 7. 端到端验收（32 项断言，需要 jq）
 ./scripts/dev-server.sh     # 起开发服务（127.0.0.1:18082）
 ./scripts/e2e.sh
+
+# 8. 官方客户端联调（用真正的 seaf-daemon 同步一遍）
+./scripts/client-sync-test.sh
+
+# 9. 把 M2 之前的明文树对象迁移成官方压缩格式
+./bin/seafile-server migrate --data ./data
 ```
 
 ## 与原版 Seafile 的兼容点（已按源码核对）
@@ -70,8 +77,9 @@ internal/core           对象模型（file/dir/commit）、建树/改树、Rang
 internal/db             SQLite 元数据库（users/tokens/repos/repo_log）
 internal/auth           密码哈希、令牌、登录限流、输入校验
 internal/server         HTTP API（认证、库 CRUD、目录/文件、历史/恢复）
+internal/protocol        官方客户端协议：/api2 REST + /seafhttp 同步
 internal/web            内嵌单页前端（go:embed）
-scripts/                dev-server.sh / e2e.sh
+scripts/                dev-server.sh / e2e.sh / client-sync-test.sh
 ```
 
 ## Web 端
@@ -117,10 +125,22 @@ scripts/                dev-server.sh / e2e.sh
 - `POST /files` 的批量上传先在内存里 staging 每一棵子树，末尾只写一个 commit（下载/历史才不会被碎片提交淹没）。
 - 所有写路径先 `Sync()` 再落 commit，保证 commit 不会指向未落盘的块。
 
+## 官方客户端兼容
+
+`/api2` + `/seafhttp` 两层协议独立实现在 `internal/protocol`，细则见 `docs/m2-protocol.md`。要点：
+
+- 认证链：`POST /api2/auth-token/` → `download-info` 里的库级 token → `Seafile-Repo-Token`
+- 同步走库级 token；上传链路 `PUT commit → check-fs → recv-fs → check-blocks → PUT block → update-branch`
+- 树对象 zlib 落盘（官方格式），commit/block 保持明文；老库可由 `migrate` 原地转换
+- 真实回归：`scripts/client-sync-test.sh` 驱动 seaf-daemon 8.0.5，下载逐字节一致、上行编辑与新文件落库
+
 ## 已知限制
 
 - 对象序列化目前不压缩（原版 v1 对象经 zlib 落盘，读取时按魔数识别）；接官方客户端前需补压缩兼容。
 - 只有 local 存储后端，S3/RustFS 由同一 `Store` 接口扩展。
 - 无 GC、无加密库、无 WebDAV、未验证手机 App。
-- 前端是自研单页，不复用原版 sea-ui；桌面/移动客户端尚未开工（M2）。
+- 前端是自研单页，不复用原版 sea-ui；移动端 App 未验证。
+- 加密库未实现，客户端只能同步明文库；权限模型只有 owner，`permission` 恒为 `rw`。
+- 通知服务、seaf-drive 专用接口（`block-map`/`accessible-repos`）未实现。
+- `head-commits-multi` 与官方一致地不做鉴权，只暴露 head commit id。
 - 库级写锁是进程内的，多实例部署需要换成分布式锁。

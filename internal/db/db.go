@@ -52,6 +52,13 @@ CREATE TABLE IF NOT EXISTS repo_log (
 );
 CREATE INDEX IF NOT EXISTS idx_repo_log_time ON repo_log(repo_id, ctime DESC);
 CREATE INDEX IF NOT EXISTS idx_tokens_user ON tokens(user_id);
+CREATE TABLE IF NOT EXISTS repo_tokens (
+  token   TEXT PRIMARY KEY,
+  repo_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  ctime   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_repo_tokens_repo ON repo_tokens(repo_id);
 `
 
 // Open opens (and initialises) the metadata database.
@@ -279,4 +286,49 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// UpsertRepoToken returns a stable per-(repo,user) token, minting one on first use.
+// This is the "Seafile-Repo-Token" the sync protocol exchanges for access.
+func (s *Store) UpsertRepoToken(token, repoID, userID string) error {
+	_, err := s.db.Exec(
+		`INSERT INTO repo_tokens(token, repo_id, user_id, ctime) VALUES(?,?,?,?)
+		 ON CONFLICT(token) DO NOTHING`,
+		token, repoID, userID, time.Now().Unix())
+	return err
+}
+
+// RepoTokenUser resolves a repo token to the user ID that owns it.
+func (s *Store) RepoTokenUser(repoID, token string) (string, error) {
+	var userID string
+	err := s.db.QueryRow(
+		`SELECT user_id FROM repo_tokens WHERE token=? AND repo_id=?`, token, repoID).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return userID, nil
+}
+
+// RepoToken returns the token already minted for (repo,user), if any.
+func (s *Store) RepoToken(repoID, userID string) (string, error) {
+	var token string
+	err := s.db.QueryRow(
+		`SELECT token FROM repo_tokens WHERE repo_id=? AND user_id=? LIMIT 1`,
+		repoID, userID).Scan(&token)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// DeleteRepo removes every token of a repo (called when the library is deleted).
+func (s *Store) DeleteRepoTokens(repoID string) error {
+	_, err := s.db.Exec(`DELETE FROM repo_tokens WHERE repo_id=?`, repoID)
+	return err
 }

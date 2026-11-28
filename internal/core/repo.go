@@ -56,7 +56,11 @@ func SaveFileObject(st store.Store, repoID string, f *File) error {
 	} else if has {
 		return nil
 	}
-	return st.Put(store.Fs, repoID, id, f.Marshal())
+	zip, err := compressFS(f.Marshal())
+	if err != nil {
+		return err
+	}
+	return st.Put(store.Fs, repoID, id, zip)
 }
 
 // SaveDirObject writes a directory object (empty dirs are not persisted, their
@@ -71,7 +75,11 @@ func SaveDirObject(st store.Store, repoID string, d *Dir) (string, error) {
 	} else if has {
 		return id, nil
 	}
-	if err := st.Put(store.Fs, repoID, id, d.Marshal()); err != nil {
+	zip, err := compressFS(d.Marshal())
+	if err != nil {
+		return "", err
+	}
+	if err := st.Put(store.Fs, repoID, id, zip); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -153,7 +161,11 @@ func LoadDir(st store.Store, repoID, id string) (*Dir, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseDir(id, data)
+	plain, err := decompressFS(data)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDir(id, plain)
 }
 
 // LoadFile reads and parses a file object.
@@ -162,7 +174,11 @@ func LoadFile(st store.Store, repoID, id string) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseFile(id, data)
+	plain, err := decompressFS(data)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFile(id, plain)
 }
 
 // Export materialises a commit into dest, verifying every block hash.
@@ -363,3 +379,50 @@ func Fsck(st store.Store, repoID, head string) (*FsckReport, error) {
 }
 
 func timeUnix(sec int64) time.Time { return time.Unix(sec, 0) }
+
+// PutFSRaw stores an fs object exactly as the sync protocol received it, i.e.
+// already zlib-compressed. It is idempotent, like every other object write.
+func PutFSRaw(st store.Store, repoID, id string, data []byte) error {
+	if has, err := st.Has(store.Fs, repoID, id); err != nil {
+		return err
+	} else if has {
+		return nil
+	}
+	return st.Put(store.Fs, repoID, id, data)
+}
+
+// GetFSRaw returns the on-disk bytes of an fs object, compressed form intact —
+// used by the sync protocol when packing objects for a client.
+func GetFSRaw(st store.Store, repoID, id string) ([]byte, error) {
+	return st.Get(store.Fs, repoID, id)
+}
+
+// HasFS reports whether an fs object exists.
+func HasFS(st store.Store, repoID, id string) (bool, error) {
+	return st.Has(store.Fs, repoID, id)
+}
+
+// HasBlock reports whether a block exists.
+func HasBlock(st store.Store, repoID, id string) (bool, error) {
+	return st.Has(store.Blocks, repoID, id)
+}
+
+// PutCommitRaw stores a commit exactly as received from a client (raw JSON).
+func PutCommitRaw(st store.Store, repoID, id string, data []byte) error {
+	if has, err := st.Has(store.Commits, repoID, id); err != nil {
+		return err
+	} else if has {
+		return nil
+	}
+	return st.Put(store.Commits, repoID, id, data)
+}
+
+// GetCommitRaw returns the stored commit JSON bytes.
+func GetCommitRaw(st store.Store, repoID, id string) ([]byte, error) {
+	return st.Get(store.Commits, repoID, id)
+}
+
+// HasCommit reports whether a commit exists.
+func HasCommit(st store.Store, repoID, id string) (bool, error) {
+	return st.Has(store.Commits, repoID, id)
+}

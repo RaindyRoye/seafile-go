@@ -217,3 +217,10 @@ func (l *Local) Walk(kind Kind, repoID string, fn func(id string, size int64) er
 	}
 	return nil
 }
+
+// Rewrite replaces an object's bytes in place (atomic temp+rename). Used by the
+// M2 migration that moves legacy raw fs objects to the compressed layout; ids
+// never change because they hash the uncompressed JSON.
+func (l *Local) Rewrite(kind Kind, repoID, id string, data []byte) error {
+	return l.put(kind, repoID, id, data, !l.relaxed)
+}

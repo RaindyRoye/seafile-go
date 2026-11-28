@@ -17,6 +17,7 @@ import (
 	"seafile-go/internal/auth"
 	"seafile-go/internal/core"
 	"seafile-go/internal/db"
+	"seafile-go/internal/protocol"
 	"seafile-go/internal/store"
 )
 
@@ -28,6 +29,7 @@ type Server struct {
 	Assets http.Handler
 
 	limiter *auth.Limiter
+	Sync    *protocol.Server
 
 	lockMu sync.Mutex
 	locks  map[string]*sync.Mutex
@@ -35,11 +37,14 @@ type Server struct {
 
 // New builds a server.
 func New(meta *db.Store, obj *store.Local, assets http.Handler, log *slog.Logger) *Server {
-	return &Server{
+	s := &Server{
 		Meta: meta, Obj: obj, Log: log, Assets: assets,
 		limiter: auth.NewLimiter(),
 		locks:   map[string]*sync.Mutex{},
 	}
+	// the official-client protocol shares the same per-library write lock
+	s.Sync = protocol.New(meta, obj, log, s.repoLock)
+	return s
 }
 
 // repoLock serialises mutations of one library.
@@ -58,6 +63,9 @@ func (s *Server) repoLock(repoID string) func() {
 // Routes returns the mux with all endpoints mounted.
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+
+	// protocol layer: /api2/* (seahub REST) and /seafhttp/* (sync)
+	s.Sync.Mount(mux)
 
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
@@ -140,8 +148,13 @@ func (s *Server) authUser(w http.ResponseWriter, r *http.Request) *db.User {
 
 func bearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
-	if strings.HasPrefix(strings.ToLower(h), "bearer ") {
-		return strings.TrimSpace(h[7:])
+	low := strings.ToLower(h)
+	// accept both schemes: the web UI uses Bearer, but tokens minted by the
+	// client API (/api2) are conventionally sent as "Token <t>"
+	for _, scheme := range []string{"bearer ", "token "} {
+		if strings.HasPrefix(low, scheme) {
+			return strings.TrimSpace(h[len(scheme):])
+		}
 	}
 	if c, err := r.Cookie("seafile_token"); err == nil {
 		return c.Value
