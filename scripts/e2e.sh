@@ -123,6 +123,25 @@ check "recursive dir delete leaves only the unrelated file" \
 check "deleting a missing path is 404" \
   "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/v1/repos/$REPO/entry?path=/nope" -H "$H")" "404"
 
+echo "== recycle bin"
+check "deleted entries are in the bin" \
+  "$(curl -s "$BASE/api/v1/repos/$REPO/trash" -H "$H" | jq -r '[.entries[].name] | sort | join(",")')" "big.bin,docs"
+BIGID=$(curl -s "$BASE/api/v1/repos/$REPO/trash" -H "$H" | jq -r '[.entries[] | select(.name=="big.bin")][0].id')
+check "bin entry keeps the deleted size" \
+  "$(curl -s "$BASE/api/v1/repos/$REPO/trash" -H "$H" | jq -r '[.entries[] | select(.id==$x)][0].size' --arg x "$BIGID")" "3000000"
+check "restore brings the file back" \
+  "$(curl -s -X POST "$BASE/api/v1/repos/$REPO/trash/restore" -H "$H" -d "{\"id\":\"$BIGID\"}" | jq -r '.ok')" "true"
+check "restored file is downloadable" \
+  "$(curl -s "$BASE/api/v1/repos/$REPO/file?path=/big.bin" -H "$H" | wc -c | tr -d ' ')" "3000000"
+RID=$(curl -s "$BASE/api/v1/repos/$REPO/trash" -H "$H" | jq -r '[.entries[] | select(.kind=="dir")][0].id')
+check "purge drops the row" \
+  "$(curl -s -X DELETE "$BASE/api/v1/repos/$REPO/trash/$RID" -H "$H" | jq -r '.ok')" "true"
+check "purged entry is gone from the bin" \
+  "$(curl -s "$BASE/api/v1/repos/$REPO/trash" -H "$H" | jq -r '[.entries[] | select(.kind=="dir")] | length')" "0"
+curl -s -X DELETE "$BASE/api/v1/repos/$REPO/entry?path=/other.txt" -H "$H" -o /dev/null
+check "emptying the bin reports a count" \
+  "$(curl -s -X DELETE "$BASE/api/v1/repos/$REPO/trash" -H "$H" | jq -r '.removed >= 1')" "true"
+
 echo "== authz"
 check "anonymous read rejected" \
   "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/repos/$REPO/dir?path=/")" "401"

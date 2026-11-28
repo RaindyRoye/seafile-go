@@ -224,3 +224,32 @@ func (l *Local) Walk(kind Kind, repoID string, fn func(id string, size int64) er
 func (l *Local) Rewrite(kind Kind, repoID, id string, data []byte) error {
 	return l.put(kind, repoID, id, data, !l.relaxed)
 }
+
+// Remove deletes one object. gc calls it after proving the id unreachable.
+func (l *Local) Remove(kind Kind, repoID, id string) error {
+	p, err := l.path(kind, repoID, id)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// ModTime reports when an object was written, so gc can spare objects that an
+// in-flight upload created seconds ago.
+func (l *Local) ModTime(kind Kind, repoID, id string) (int64, error) {
+	p, err := l.path(kind, repoID, id)
+	if err != nil {
+		return 0, err
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return 0, err
+	}
+	return st.ModTime().Unix(), nil
+}

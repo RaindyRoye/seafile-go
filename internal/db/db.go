@@ -59,7 +59,36 @@ CREATE TABLE IF NOT EXISTS repo_tokens (
   ctime   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_repo_tokens_repo ON repo_tokens(repo_id);
+CREATE TABLE IF NOT EXISTS trash (
+  id         TEXT PRIMARY KEY,
+  repo_id    TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  obj_id     TEXT NOT NULL,
+  size       INTEGER NOT NULL DEFAULT 0,
+  mtime      INTEGER NOT NULL DEFAULT 0,
+  deleted_at INTEGER NOT NULL,
+  deleted_by TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trash_repo ON trash(repo_id, deleted_at DESC);
 `
+
+// TrashItem is one entry in a library's recycle bin. It records the object id
+// rather than the bytes, so restoring is a pointer move and the content stays
+// deduplicated with whatever is still live.
+type TrashItem struct {
+	ID        string `json:"id"`
+	RepoID    string `json:"repo_id"`
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"` // "file" or "dir"
+	ObjID     string `json:"obj_id"`
+	Size      int64  `json:"size"`
+	MTime     int64  `json:"mtime"`
+	DeletedAt int64  `json:"deleted_at"`
+	DeletedBy string `json:"deleted_by"`
+}
 
 // Open opens (and initialises) the metadata database.
 func Open(path string) (*Store, error) {

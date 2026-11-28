@@ -86,6 +86,10 @@ func cmdServe(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// retention sweeper: expired recycle-bin rows go now, then every six hours.
+	// The bytes they pointed at are reclaimed by the gc command, not here.
+	srv.StartTrashSweeper(ctx)
 	<-ctx.Done()
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -3,7 +3,8 @@
 用 Go 重写 Seafile 服务端。M0 完成**同步引擎地基**（内容定义分块、内容寻址对象、commit DAG、树遍历、完整性校验）；
 M1 完成**Web 端**（账号、库管理、目录/文件 CRUD、流式切块上传与 Range 下载、版本历史与恢复、内嵌前端）；
 M2 完成**官方客户端兼容**（`/api2` 认证链 + `/seafhttp` 二进制同步协议，官方 seaf-daemon 8.0.5 实测双向同步）；
-M2.5 完成**移动端文件访问层**（App 用的 per-file REST + `/seafhttp/files` 上传下载，按开源 iOS 客户端源码逐条对齐）。
+M2.5 完成**移动端文件访问层**（App 用的 per-file REST + `/seafhttp/files` 上传下载，按开源 iOS 客户端源码逐条对齐）；
+M3 完成**回收站与 GC**（删除只摘指针、按保留期清理、`gc` 回收不可达对象）。
 
 ## 当前状态
 
@@ -13,6 +14,7 @@ M2.5 完成**移动端文件访问层**（App 用的 per-file REST + `/seafhttp/
 | M1 Web 端 | ✅ 完成 |
 | M2 官方客户端同步协议 | ✅ 完成（真机联调通过） |
 | M2.5 移动端 REST 文件访问 | ✅ 完成（回放验证，真机未点按） |
+| M3 回收站 + GC | ✅ 完成 |
 
 ## 快速验证
 
@@ -55,6 +57,10 @@ diff -r ./src ./out
 
 # 9. 把 M2 之前的明文树对象迁移成官方压缩格式
 ./bin/seafile-server migrate --data ./data
+
+# 10. 回收不可达对象（先 dry-run 看一眼，建议停服跑）
+./bin/seafile-server gc --data ./data --dry-run
+./bin/seafile-server gc --data ./data
 ```
 
 ## 与原版 Seafile 的兼容点（已按源码核对）
@@ -146,6 +152,12 @@ App 不用同步协议，走的是 per-file REST + 文件服务器直传直下�
 与 `/seafhttp/files/{token}/{name}`、`/seafhttp/upload-api/{token}`，含 `Range` 与 HMAC 访问令牌。
 细节与「哪些没验」见 `docs/mobile.md`。
 
+## 回收站与 GC
+
+删除只把 dirent 从树里摘掉，object id 记进 `trash` 表，字节原地不动，所以恢复是纯指针操作、和存活文件继续共享块。
+`SEAFILE_TRASH_DAYS`（默认 30）控制保留期，服务每 6 小时清一次过期行；真正的空间回收交给
+`seafile-server gc`（默认跳过 24 小时内写入的对象）。细节与算法见 `docs/m3-trash-gc.md`。
+
 ## 已知限制
 
 - 对象序列化目前不压缩（原版 v1 对象经 zlib 落盘，读取时按魔数识别）；接官方客户端前需补压缩兼容。
@@ -153,6 +165,7 @@ App 不用同步协议，走的是 per-file REST + 文件服务器直传直下�
 - 无 GC、无加密库、无 WebDAV、未验证手机 App。
 - 前端是自研单页，不复用原版 sea-ui；移动端 App 未验证。
 - 加密库未实现，客户端只能同步明文库；权限模型只有 owner，`permission` 恒为 `rw`。
+- 回收站只支持单条恢复/清空，无配额，无后台自动 GC；块按库隔离，跨库同一文件各存一份。
 - 移动端的分享链接、seadoc/wiki、分片上传（Android 大文件）未实现；缩略图不缩放。
 - 通知服务、seaf-drive 专用接口（`block-map`/`accessible-repos`）未实现。
 - `head-commits-multi` 与官方一致地不做鉴权，只暴露 head commit id。

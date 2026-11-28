@@ -89,6 +89,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/repos/{id}/history", s.wrap(s.handleFileHistory))
 	mux.HandleFunc("POST /api/v1/repos/{id}/restore", s.wrap(s.handleRestore))
 
+	mux.HandleFunc("GET /api/v1/repos/{id}/trash", s.wrap(s.handleTrashList))
+	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash/{trashID}", s.wrap(s.handleTrashDelete))
+	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash", s.wrap(s.handleTrashDelete))
+	mux.HandleFunc("POST /api/v1/repos/{id}/trash/restore", s.wrap(s.handleTrashRestore))
+
 	mux.Handle("/", s.Assets)
 	return withCommonHeaders(mux)
 }
@@ -495,6 +500,16 @@ func (s *Server) handleDeleteEntry(w http.ResponseWriter, r *http.Request, u *db
 	rootTree, err := s.rootID(repo.ID, repo.Head)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "library head is unreadable")
+		return
+	}
+	// snapshot the entry first: once committed away, the only way back is the
+	// object id we just remembered
+	if err := s.recordTrash(repo, u, parts); err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			fail(w, http.StatusNotFound, "no such file or directory")
+			return
+		}
+		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	newRoot, err := tree.Remove(rootTree, parts)

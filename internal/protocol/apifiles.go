@@ -309,6 +309,7 @@ func (s *Server) handleDirOperate(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "cannot delete the root directory")
 			return
 		}
+		s.recordTrash(repo, u, parts)
 		newRoot, err = tree.Remove(root, parts)
 		if err != nil {
 			fail(w, http.StatusNotFound, "directory not found")
@@ -456,6 +457,7 @@ func (s *Server) handleFileOperate(w http.ResponseWriter, r *http.Request) {
 		}
 		desc = fmt.Sprintf("Moved %q to %q.", parts[len(parts)-1], pathDir(r.FormValue("dst_dir")))
 	case "delete":
+		s.recordTrash(repo, u, parts)
 		newRoot, err = tree.Remove(root, parts)
 		if err != nil {
 			fail(w, http.StatusNotFound, "file not found")
@@ -554,6 +556,7 @@ func (s *Server) handleFileOpsDelete(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "bad file name")
 			return
 		}
+		s.recordTrash(repo, u, append(append([]string{}, dirParts...), n))
 		root, err = tree.Remove(root, append(append([]string{}, dirParts...), n))
 		if err != nil {
 			fail(w, http.StatusNotFound, "could not delete "+n)
