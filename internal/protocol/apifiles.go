@@ -332,6 +332,22 @@ func (s *Server) handleDirOperate(w http.ResponseWriter, r *http.Request) {
 	}
 	repo.Head = commitID
 
+	// SeaDoc UUIDs follow the file through renames and die with deletes
+	switch op {
+	case "delete":
+		gone := absPath(p)
+		s.Meta.DeleteFileUUID(repo.ID, gone, false)
+		s.Meta.DeleteFileUUID(repo.ID, gone, true)
+	case "rename":
+		parts := core.SplitPath(p)
+		if len(parts) > 0 {
+			to := append(append([]string{}, parts[:len(parts)-1]...), baseName(r.FormValue("newname")))
+			oldPath := absPath(p)
+			s.Meta.MoveFileUUID(repo.ID, oldPath, "/"+strings.Join(to, "/"), false)
+			s.Meta.MoveFileUUID(repo.ID, oldPath, "/"+strings.Join(to, "/"), true)
+		}
+	}
+
 	if r.URL.Query().Get("reloaddir") == "true" {
 		parent := p
 		if op == "mkdir" {
@@ -483,6 +499,22 @@ func (s *Server) handleFileOperate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo.Head = commitID
+
+	// SeaDoc UUIDs follow the file through renames and die with deletes
+	switch op {
+	case "delete":
+		gone := absPath(p)
+		s.Meta.DeleteFileUUID(repo.ID, gone, false)
+		s.Meta.DeleteFileUUID(repo.ID, gone, true)
+	case "rename":
+		parts := core.SplitPath(p)
+		if len(parts) > 0 {
+			to := append(append([]string{}, parts[:len(parts)-1]...), baseName(r.FormValue("newname")))
+			oldPath := absPath(p)
+			s.Meta.MoveFileUUID(repo.ID, oldPath, "/"+strings.Join(to, "/"), false)
+			s.Meta.MoveFileUUID(repo.ID, oldPath, "/"+strings.Join(to, "/"), true)
+		}
+	}
 
 	if r.URL.Query().Get("reloaddir") == "true" {
 		if root, err := s.rootID(repo.ID, repo.Head); err == nil {

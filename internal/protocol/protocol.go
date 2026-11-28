@@ -27,6 +27,10 @@ type Server struct {
 
 	Keyring *repoenc.Keyring // unlocked libraries, per user, in memory only
 
+	// SeadocKey signs/verifies the HS256 JWT sdoc-server uses. Empty disables
+	// the whole /api/v2.1/seadoc/* bridge.
+	SeadocKey []byte
+
 	lockMu sync.Mutex
 	locks  map[string]*sync.Mutex
 	lockFn func(string) func() // shared with the web layer so writes serialise
@@ -70,6 +74,7 @@ func (s *Server) RepoLock(repoID string) func() { return s.repoLock(repoID) }
 func (s *Server) Mount(mux *http.ServeMux) {
 	s.mountAPI2(mux)
 	s.mountAPIFiles(mux)
+	s.mountSeadoc(mux)
 	// the client calls /seafhttp/* in the default deployment; the bare paths
 	// exist for setups where the file server has its own port
 	s.mountSeafhttp(mux, "/seafhttp")

@@ -31,6 +31,8 @@ type Server struct {
 
 	limiter    *auth.Limiter
 	Sync       *protocol.Server
+	seadocKey  []byte
+	seadocURL  string
 	linkSecret []byte // signs "password entered" cookies for public links
 
 	lockMu sync.Mutex
@@ -48,6 +50,20 @@ func New(meta *db.Store, obj *store.Local, assets http.Handler, log *slog.Logger
 	s.Sync = protocol.New(meta, obj, log, s.repoLock)
 	return s
 }
+
+// SetSeadocKey forwards the shared SeaDoc JWT secret to the protocol layer.
+func (s *Server) SetSeadocKey(key string) {
+	if strings.TrimSpace(key) == "" {
+		s.seadocKey = nil
+	} else {
+		s.seadocKey = []byte(key)
+	}
+	s.Sync.SetSeadocKey(key)
+}
+
+// SetSeadocURL records where the browser should load the editor (sdoc-server
+// behind its reverse proxy, e.g. https://host/sdoc-server).
+func (s *Server) SetSeadocURL(u string) { s.seadocURL = strings.TrimRight(u, "/") }
 
 // repoLock serialises mutations of one library.
 func (s *Server) repoLock(repoID string) func() {
@@ -88,6 +104,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/repos/{id}/file", s.wrap(s.handleDownload))
 	mux.HandleFunc("PUT /api/v1/repos/{id}/file", s.wrap(s.handleUploadRaw))
 	mux.HandleFunc("POST /api/v1/repos/{id}/files", s.wrap(s.handleUploadMultipart))
+	mux.HandleFunc("GET /api/v1/repos/{id}/seadoc-token", s.wrap(s.handleSeadocToken))
 	mux.HandleFunc("GET /api/v1/repos/{id}/commits", s.wrap(s.handleCommits))
 	mux.HandleFunc("GET /api/v1/repos/{id}/history", s.wrap(s.handleFileHistory))
 	mux.HandleFunc("POST /api/v1/repos/{id}/restore", s.wrap(s.handleRestore))
@@ -585,6 +602,10 @@ func (s *Server) handleDeleteEntry(w http.ResponseWriter, r *http.Request, u *db
 		fail(w, http.StatusInternalServerError, "could not commit")
 		return
 	}
+	// a deleted document must not keep a live SeaDoc UUID
+	gone := "/" + strings.Join(parts, "/")
+	s.Meta.DeleteFileUUID(repo.ID, gone, false)
+	s.Meta.DeleteFileUUID(repo.ID, gone, true)
 	writeJSON(w, http.StatusOK, map[string]any{"commit": commitID})
 }
 
@@ -641,6 +662,10 @@ func (s *Server) handleRenameEntry(w http.ResponseWriter, r *http.Request, u *db
 		fail(w, http.StatusInternalServerError, "could not commit")
 		return
 	}
+	// keep the SeaDoc UUID attached to the document across the rename
+	oldPath, newPath := "/"+strings.Join(from, "/"), "/"+strings.Join(to, "/")
+	s.Meta.MoveFileUUID(repo.ID, oldPath, newPath, false)
+	s.Meta.MoveFileUUID(repo.ID, oldPath, newPath, true)
 	writeJSON(w, http.StatusOK, map[string]any{"commit": commitID})
 }
 

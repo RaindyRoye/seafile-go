@@ -34,6 +34,8 @@ func newTestServer(t *testing.T) (http.Handler, string) {
 	obj.SetRelaxed(true)
 
 	srv := New(meta, obj, http.NotFoundHandler(), testLogger())
+	srv.SetSeadocKey("test-seadoc-key")
+	srv.SetSeadocURL("https://files.example.com/sdoc-server")
 	if err := EnsureAdmin(meta, "admin@test", "admin1234", "管理员"); err != nil {
 		t.Fatal(err)
 	}

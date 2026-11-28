@@ -91,6 +91,16 @@ CREATE TABLE IF NOT EXISTS starred (
   PRIMARY KEY (email, repo_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_starred_email ON starred(email, ctime DESC);
+CREATE TABLE IF NOT EXISTS file_uuid_map (
+  uuid        TEXT PRIMARY KEY,
+  repo_id     TEXT NOT NULL,
+  parent_path TEXT NOT NULL,
+  filename    TEXT NOT NULL,
+  is_dir      INTEGER NOT NULL DEFAULT 0,
+  path_md5    TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_file_uuid_path ON file_uuid_map(path_md5, filename, is_dir);
+
 CREATE TABLE IF NOT EXISTS repo_shares (
   repo_id    TEXT NOT NULL,
   share_type TEXT NOT NULL,          -- 'user' or 'group'
@@ -205,6 +215,16 @@ CREATE TABLE IF NOT EXISTS starred (
   ctime   BIGINT       NOT NULL,
   PRIMARY KEY (email, repo_id, path(255)),
   KEY idx_starred_email (email, ctime)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS file_uuid_map (
+  uuid        VARCHAR(36)  NOT NULL,
+  repo_id     VARCHAR(64)  NOT NULL,
+  parent_path TEXT         NOT NULL,
+  filename    VARCHAR(1024) NOT NULL,
+  is_dir      TINYINT      NOT NULL DEFAULT 0,
+  path_md5    VARCHAR(64)  NOT NULL,
+  PRIMARY KEY (uuid),
+  UNIQUE KEY uq_file_uuid_path (path_md5, filename(200), is_dir)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS repo_shares (
   repo_id    VARCHAR(64) NOT NULL,

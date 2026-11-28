@@ -29,6 +29,8 @@ func cmdServe(args []string) error {
 	adminEmail := fs.String("admin-email", "", "create this admin account on first run")
 	adminPass := fs.String("admin-password", "", "password for the first admin account")
 	adminName := fs.String("admin-name", "admin", "display name for the first admin")
+	seadocKey := fs.String("seadoc-key", os.Getenv("SEADOC_PRIVATE_KEY"), "shared SeaDoc JWT key (enables /api/v2.1/seadoc/*)")
+	seadocURL := fs.String("seadoc-url", os.Getenv("SEADOC_SERVER_URL"), "public /sdoc-server URL handed to the editor page")
 	fs.Parse(args)
 	if *dataDir == "" {
 		return errors.New("--data is required")
@@ -73,6 +75,11 @@ func cmdServe(args []string) error {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	srv := server.New(meta, obj, assets, logger)
+	if *seadocKey != "" {
+		srv.SetSeadocKey(*seadocKey)
+		srv.SetSeadocURL(*seadocURL)
+		logger.Info("seadoc bridge enabled", "editor", *seadocURL)
+	}
 
 	httpSrv := &http.Server{
 		Addr:              *addr,

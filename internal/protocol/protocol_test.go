@@ -24,6 +24,7 @@ type harness struct {
 	h    http.Handler
 	meta *db.Store
 	obj  *store.Local
+	srv  *Server
 	api  string // api token
 }
 
@@ -52,7 +53,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 
-	h := &harness{t: t, h: mux, meta: meta, obj: obj}
+	h := &harness{t: t, h: mux, meta: meta, obj: obj, srv: srv}
 
 	// step 1: the client logs in with form-encoded credentials
 	form := url.Values{"username": {"alice@test"}, "password": {"secret123"}}.Encode()
