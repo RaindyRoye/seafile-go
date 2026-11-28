@@ -25,6 +25,8 @@ commands:
   export   materialise a commit into a folder
   fsck     verify reachability of a repository
   useradd  create an account
+  import   copy metadata from an existing Seafile install
+  verify   walk every library head and check the objects are present
   migrate  rewrite legacy raw fs objects to the compressed layout
   gc       reclaim unreachable objects (run with the server stopped)
   serve    start the HTTP server (web UI + REST API)
@@ -54,6 +56,10 @@ func main() {
 		err = cmdMigrate(os.Args[2:])
 	case "gc":
 		err = cmdGC(os.Args[2:])
+	case "import":
+		err = cmdImport(os.Args[2:])
+	case "verify":
+		err = cmdVerify(os.Args[2:])
 	case "serve":
 		err = cmdServe(os.Args[2:])
 	default:

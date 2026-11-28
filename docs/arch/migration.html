@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>迁移时间线</title>
+<style>
+  :root{
+    --ink:#14181d; --muted:#5b6675; --line:#cfd6e0; --bg:#f4f6fa;
+    --db:#e8f0fe; --dbline:#4a7bd0;
+    --obj:#eaf7ee; --objline:#3f8f5a;
+    --warn:#fff4e3; --warnline:#d99427;
+    --mono:'DejaVu Sans Mono',Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14px/1.45 -apple-system,'Noto Sans CJK SC','Source Han Sans SC','PingFang SC',sans-serif;
+       width:1620px;}
+  header{padding:26px 40px 10px}
+  h1{margin:0;font-size:24px;letter-spacing:.4px}
+  .sub{margin-top:6px;color:var(--muted);font-size:13px}
+  .wrap{display:grid;grid-template-columns:520px 1fr;gap:22px;padding:14px 40px 0}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h2{margin:0 0 4px;font-size:15px;font-weight:600}
+  .card .cap{color:var(--muted);font-size:12px;margin-bottom:12px}
+  .box{border-radius:8px;padding:8px 11px;font-size:13px;line-height:1.35}
+  .db{background:var(--db);border:1px solid var(--dbline)}
+  .obj{background:var(--obj);border:1px solid var(--objline)}
+  .warnbox{background:var(--warn);border:1px solid var(--warnline)}
+  .mono{font-family:var(--mono);font-size:12px}
+  .t{font-weight:600}
+  .muted{color:var(--muted);font-size:12px}
+  .legend{display:flex;gap:18px;padding:7px 40px 0;color:var(--muted);font-size:12px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:1px}
+  footer{padding:16px 40px 28px;color:var(--muted);font-size:12px}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+  th{background:#f1f4f9;font-weight:600}
+  td.mono{font-family:var(--mono);font-size:11.5px;word-break:break-all}
+</style>
+</head>
+<body>
+<header>
+  <h1>分钟级停机是怎么来的</h1>
+  <div class="sub">对象只增不改，块名即内容哈希 —— 在线复制到的副本天然一致，停机窗口只剩「收尾增量 + 导元数据 + 校验」。</div>
+</header>
+<!-- migration timeline -->
+<div style="padding:22px 40px 0">
+  <div class="card">
+    <h2>③ 因此迁移可以做到「分钟级停机」</h2>
+    <div class="cap">对象只增不改、块名即内容哈希 —— 在线 rsync 到的副本天然是一致的，不需要停下来算哈希或重写字节。</div>
+
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:0;align-items:stretch">
+      <div style="padding:12px 14px;border:1px solid var(--line);border-radius:10px 0 0 10px;background:#fff">
+        <div class="t">1. 预热复制（在线）</div>
+        <div class="muted" style="margin-top:4px">rsync 三类对象到新盘/新机。业务照常跑，小时级，随数据量线性。</div>
+        <div class="muted" style="margin-top:4px">旧服务同时继续写新对象，不影响已复制的部分。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;background:#fff">
+        <div class="t">2. 冻结写入</div>
+        <div class="muted" style="margin-top:4px">停 seaf-server（或切只读）。这一秒起不再产生新 commit。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;background:#fff">
+        <div class="t">3. 收尾增量 + 元数据</div>
+        <div class="muted" style="margin-top:4px">第二次 rsync 只补新对象（通常几百 MB 内）；再把 Repo / RepoOwner / Branch / Head 导进 SQLite，秒级。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;background:#fff">
+        <div class="t">4. 校验</div>
+        <div class="muted" style="margin-top:4px">每个库取 head commit，全树遍历 + 抽块校验 SHA-1；和旧端逐库对比文件数/字节数。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;border-radius:0 10px 10px 0;background:var(--warn)">
+        <div class="t">5. 切流量</div>
+        <div class="muted" style="margin-top:4px">改 DNS / 端口，客户端重连即可。旧库原样保留，回滚就是改回去。</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px">
+      <div class="box warnbox">
+        <div class="t">真正麻烦的四块（都不在对象层）</div>
+        <div style="margin-top:6px">① 账号：ccnet 的密码哈希格式要兼容或强制重置；② 共享/群组/分享链接在 seahub_db，要写映射；③ 加密库的块是客户端加密的，服务端只能原样搬运；④ 用了 S3/Ceph 后端的部署，要先从对象存储里导出，而不是直接 rsync 磁盘。</div>
+      </div>
+      <div class="box obj">
+        <div class="t">不需要做的</div>
+        <div style="margin-top:6px">重算哈希、重新切块、重写 commit 链、解压再压缩 fs 对象、逐文件重新上传 —— 这些在「同构目录 + 同格式字节」的前提下都是白费功夫，也正是停机时间的主要来源。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<footer>停机时间与数据总量基本无关，只与「最后一次增量的大小」和「元数据库大小」有关；对象越多，预热越久，但预热全程在线。</footer>
+</body></html>

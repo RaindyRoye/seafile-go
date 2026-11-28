@@ -4,98 +4,20 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	_ "github.com/go-sql-driver/mysql"
 	_ "modernc.org/sqlite"
 )
 
 // Store wraps the metadata database (accounts, libraries, history pointers).
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	drv string // "sqlite" or "mysql"
 }
-
-const schema = `
-CREATE TABLE IF NOT EXISTS users (
-  id        TEXT PRIMARY KEY,
-  email     TEXT NOT NULL UNIQUE,
-  name      TEXT NOT NULL DEFAULT '',
-  passwd    TEXT NOT NULL,
-  is_admin  INTEGER NOT NULL DEFAULT 0,
-  ctime     INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS tokens (
-  token     TEXT PRIMARY KEY,
-  user_id   TEXT NOT NULL,
-  device    TEXT NOT NULL DEFAULT '',
-  ctime     INTEGER NOT NULL,
-  expires   INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS repos (
-  id        TEXT PRIMARY KEY,
-  owner     TEXT NOT NULL,
-  name      TEXT NOT NULL,
-  desc      TEXT NOT NULL DEFAULT '',
-  head      TEXT NOT NULL DEFAULT '',
-  ctime     INTEGER NOT NULL,
-  mtime     INTEGER NOT NULL,
-  size      INTEGER NOT NULL DEFAULT 0,
-  files     INTEGER NOT NULL DEFAULT 0,
-  encrypted INTEGER NOT NULL DEFAULT 0,
-  UNIQUE(owner, name)
-);
-CREATE TABLE IF NOT EXISTS repo_log (
-  repo_id   TEXT NOT NULL,
-  commit_id TEXT NOT NULL,
-  user_id   TEXT NOT NULL,
-  ctime     INTEGER NOT NULL,
-  PRIMARY KEY (repo_id, commit_id)
-);
-CREATE INDEX IF NOT EXISTS idx_repo_log_time ON repo_log(repo_id, ctime DESC);
-CREATE INDEX IF NOT EXISTS idx_tokens_user ON tokens(user_id);
-CREATE TABLE IF NOT EXISTS repo_tokens (
-  token   TEXT PRIMARY KEY,
-  repo_id TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  ctime   INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_repo_tokens_repo ON repo_tokens(repo_id);
-CREATE TABLE IF NOT EXISTS trash (
-  id         TEXT PRIMARY KEY,
-  repo_id    TEXT NOT NULL,
-  path       TEXT NOT NULL,
-  name       TEXT NOT NULL,
-  kind       TEXT NOT NULL,
-  obj_id     TEXT NOT NULL,
-  size       INTEGER NOT NULL DEFAULT 0,
-  mtime      INTEGER NOT NULL DEFAULT 0,
-  deleted_at INTEGER NOT NULL,
-  deleted_by TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_trash_repo ON trash(repo_id, deleted_at DESC);
-CREATE TABLE IF NOT EXISTS groups (
-  id         TEXT PRIMARY KEY,
-  name       TEXT NOT NULL,
-  creator    TEXT NOT NULL,
-  ctime      INTEGER NOT NULL,
-  mtime      INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_groups_creator ON groups(creator);
-CREATE TABLE IF NOT EXISTS group_members (
-  group_id   TEXT NOT NULL,
-  user_id    TEXT NOT NULL,
-  ctime      INTEGER NOT NULL,
-  PRIMARY KEY (group_id, user_id)
-);
-CREATE TABLE IF NOT EXISTS repo_shares (
-  repo_id    TEXT NOT NULL,
-  share_type TEXT NOT NULL,          -- 'user' or 'group'
-  target_id  TEXT NOT NULL,          -- user id or group id
-  permission TEXT NOT NULL,          -- 'rw' or 'r'
-  ctime      INTEGER NOT NULL,
-  PRIMARY KEY (repo_id, share_type, target_id)
-);
-CREATE INDEX IF NOT EXISTS idx_repo_shares_target ON repo_shares(share_type, target_id);
-`
 
 // TrashItem is one entry in a library's recycle bin. It records the object id
 // rather than the bytes, so restoring is a pointer move and the content stays
@@ -115,6 +37,15 @@ type TrashItem struct {
 
 // Open opens (and initialises) the metadata database.
 func Open(path string) (*Store, error) {
+	// a fresh target directory is normal during a migration; create it rather
+	// than failing with "unable to open database file"
+	if path != ":memory:" {
+		if dir := filepath.Dir(path); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, err
+			}
+		}
+	}
 	dsn := path
 	if path != ":memory:" {
 		dsn = path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
@@ -124,11 +55,41 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	d.SetMaxOpenConns(1) // serialise writes; SQLite handles the rest
-	if _, err := d.Exec(schema); err != nil {
+	if _, err := d.Exec(schemaSQLite); err != nil {
 		d.Close()
 		return nil, err
 	}
-	return &Store{db: d}, nil
+	return &Store{db: d, drv: "sqlite"}, nil
+}
+
+// OpenMySQL opens the metadata database on a MySQL server. The importer uses
+// this to land a copied-over Seafile library list in place, and multi-instance
+// deployments need it because SQLite only tolerates one writer.
+func OpenMySQL(dsn string) (*Store, error) {
+	d, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	d.SetMaxOpenConns(16)
+	d.SetMaxIdleConns(8)
+	if err := d.Ping(); err != nil {
+		d.Close()
+		return nil, err
+	}
+	if _, err := d.Exec(schemaMySQL); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return &Store{db: d, drv: "mysql"}, nil
+}
+
+// OpenDSN opens either flavour: a "mysql://" DSN goes to MySQL, anything else
+// is treated as a SQLite file path.
+func OpenDSN(dsn string) (*Store, error) {
+	if strings.HasPrefix(dsn, "mysql://") {
+		return OpenMySQL(strings.TrimPrefix(dsn, "mysql://"))
+	}
+	return Open(dsn)
 }
 
 // Close closes the database.
@@ -345,7 +306,7 @@ func (s *Store) UpdateHead(repoID, commitID, userID string, size, files int64, m
 		commitID, mtime, size, files, repoID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO repo_log(repo_id,commit_id,user_id,ctime) VALUES(?,?,?,?)`,
+	if _, err := tx.Exec(s.insertIgnoreSQL(`INSERT INTO repo_log(repo_id,commit_id,user_id,ctime) VALUES(?,?,?,?)`),
 		repoID, commitID, userID, mtime); err != nil {
 		return err
 	}
@@ -396,11 +357,8 @@ func boolInt(b bool) int {
 // UpsertRepoToken returns a stable per-(repo,user) token, minting one on first use.
 // This is the "Seafile-Repo-Token" the sync protocol exchanges for access.
 func (s *Store) UpsertRepoToken(token, repoID, userID string) error {
-	_, err := s.db.Exec(
-		`INSERT INTO repo_tokens(token, repo_id, user_id, ctime) VALUES(?,?,?,?)
-		 ON CONFLICT(token) DO NOTHING`,
+	return s.insertIgnore(`INSERT INTO repo_tokens(token, repo_id, user_id, ctime) VALUES(?,?,?,?)`,
 		token, repoID, userID, time.Now().Unix())
-	return err
 }
 
 // RepoTokenUser resolves a repo token to the user ID that owns it.

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Seafile 对象架构</title>
+<style>
+  :root{
+    --ink:#14181d; --muted:#5b6675; --line:#cfd6e0; --bg:#f4f6fa;
+    --db:#e8f0fe; --dbline:#4a7bd0;
+    --obj:#eaf7ee; --objline:#3f8f5a;
+    --warn:#fff4e3; --warnline:#d99427;
+    --mono:'DejaVu Sans Mono',Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14px/1.45 -apple-system,'Noto Sans CJK SC','Source Han Sans SC','PingFang SC',sans-serif;
+       width:1620px;}
+  header{padding:26px 40px 10px}
+  h1{margin:0;font-size:24px;letter-spacing:.4px}
+  .sub{margin-top:6px;color:var(--muted);font-size:13px}
+  .wrap{display:grid;grid-template-columns:520px 1fr;gap:22px;padding:14px 40px 0}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h2{margin:0 0 4px;font-size:15px;font-weight:600}
+  .card .cap{color:var(--muted);font-size:12px;margin-bottom:12px}
+  .box{border-radius:8px;padding:8px 11px;font-size:13px;line-height:1.35}
+  .db{background:var(--db);border:1px solid var(--dbline)}
+  .obj{background:var(--obj);border:1px solid var(--objline)}
+  .warnbox{background:var(--warn);border:1px solid var(--warnline)}
+  .mono{font-family:var(--mono);font-size:12px}
+  .t{font-weight:600}
+  .muted{color:var(--muted);font-size:12px}
+  .legend{display:flex;gap:18px;padding:7px 40px 0;color:var(--muted);font-size:12px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:1px}
+  footer{padding:16px 40px 28px;color:var(--muted);font-size:12px}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+  th{background:#f1f4f9;font-weight:600}
+  td.mono{font-family:var(--mono);font-size:11.5px;word-break:break-all}
+</style>
+</head>
+<body>
+<header>
+  <h1>官方 Seafile 的对象架构</h1>
+  <div class="sub">库（repo）的所有元数据塞进关系库，文件内容全部落成三类不可变对象；对象的目录名就是内容哈希，所以搬移和迁移本质上只是「复制文件」。</div>
+</header>
+
+<div class="legend">
+  <span><i class="dot" style="background:var(--db);border:1px solid var(--dbline)"></i>关系库（可变）</span>
+  <span><i class="dot" style="background:var(--obj);border:1px solid var(--objline)"></i>对象存储（只增不改）</span>
+  <span><i class="dot" style="background:var(--warn);border:1px solid var(--warnline)"></i>迁移时才需要处理</span>
+</div>
+
+<div class="wrap">
+  <!-- left: metadata -->
+  <div class="card">
+    <h2>① 关系库：只有「指针」</h2>
+    <div class="cap">seafile_db（MySQL/SQLite）。整库几十万文件也只占几 MB。</div>
+
+    <div class="box db"><span class="t">Repo</span> <span class="mono">repo_id (UUID)</span><br>
+      <span class="muted">库存在，且没被删</span></div>
+    <div class="box db" style="margin-top:8px"><span class="t">RepoOwner</span> <span class="mono">(repo_id, owner_id)</span><br>
+      <span class="muted">一个库一个所有者</span></div>
+    <div class="box db" style="margin-top:8px"><span class="t">Branch / RepoHead</span> <span class="mono">(repo_id, 'master')</span><br>
+      <span class="muted">这个名字解析到 Branch.commit_id —— <b>真正的 head 指针</b></span></div>
+    <div class="box db" style="margin-top:8px"><span class="t">RepoInfo</span> <span class="mono">name, update_time, version, is_encrypted, last_modifier</span><br>
+      <span class="muted">只是 commit 里信息的缓存，用于列表页快查</span></div>
+    <div class="box db" style="margin-top:8px"><span class="t">RepoSize / RepoFileCount</span><br>
+      <span class="muted">同样是缓存，可重算；不同步也不影响正确性</span></div>
+
+    <div class="box warnbox" style="margin-top:14px">
+      <span class="t">另外还有两处不在同一张库：</span><br>
+      用户与密码在 <span class="mono">ccnet/ccnet.db</span>；共享、群组、分享链接、收藏、通知在 <span class="mono">seahub_db</span>。<br>
+      <span class="muted">这两块不迁，等于换了个新系统（账号要重建、共享关系清零）。</span>
+    </div>
+  </div>
+
+  <!-- right: objects -->
+  <div class="card">
+    <h2>② 对象存储：三棵树，全部按内容寻址</h2>
+    <div class="cap">三种对象的磁盘路径完全相同：<span class="mono">storage/{commits|fs|blocks}/{repo_id}/{对象id 前 2 位}/{其余 38 位}</span></div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+      <div class="box obj">
+        <div class="t">commits</div>
+        <div class="mono muted" style="margin:6px 0 4px">storage/commits/&lt;repo&gt;/cc/…</div>
+        <div>明文 JSON：<br>
+          <span class="mono">commit_id, repo_id, root_id,<br>parent_id, ctime, creator,<br>desc, version</span>
+        </div>
+        <div class="muted" style="margin-top:6px">一次提交 = 一个新 commit；parent 串成历史链，永不改写。</div>
+      </div>
+      <div class="box obj">
+        <div class="t">fs</div>
+        <div class="mono muted" style="margin:6px 0 4px">storage/fs/&lt;repo&gt;/7f/…</div>
+        <div><b>zlib 压缩的 JSON</b>（官方 v1 起）：<br>
+          <span class="mono">type=dir: dirents[{name, id,<br>&nbsp;&nbsp;mode, mtime, size}]<br>type=file: block_ids[], size</span>
+        </div>
+        <div class="muted" style="margin-top:6px">目录树按内容哈希复用：没改的子树在多个 commit 里是同一份对象。</div>
+      </div>
+      <div class="box obj">
+        <div class="t">blocks</div>
+        <div class="mono muted" style="margin:6px 0 4px">storage/blocks/&lt;repo&gt;/9a/…</div>
+        <div><b>原始字节</b>，就是文件切片后的数据本身。<br>
+          <span class="muted">CDC 切块：平均 1 MB，块名 = 块内容 SHA-1。</span>
+        </div>
+        <div class="muted" style="margin-top:6px">按库隔离存放：同一个文件在两个库里各存一份（官方也不跨库去重）。</div>
+      </div>
+    </div>
+
+    <div style="margin-top:16px;border:1px dashed var(--line);border-radius:10px;padding:14px 16px;background:#fbfcfe">
+      <div class="t" style="margin-bottom:8px">读一个文件要走的链条</div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px">
+        <span class="box db" style="padding:6px 9px">RepoHead<br><span class="muted mono">master</span></span>
+        <span style="color:var(--muted)">→</span>
+        <span class="box obj" style="padding:6px 9px">commit<br><span class="muted mono">root_id</span></span>
+        <span style="color:var(--muted)">→</span>
+        <span class="box obj" style="padding:6px 9px">fs (dir)<br><span class="muted mono">dirents</span></span>
+        <span style="color:var(--muted)">→</span>
+        <span class="box obj" style="padding:6px 9px">fs (file)<br><span class="muted mono">block_ids</span></span>
+        <span style="color:var(--muted)">→</span>
+        <span class="box obj" style="padding:6px 9px">block<br><span class="muted mono">原始字节</span></span>
+      </div>
+      <div class="muted" style="margin-top:8px">每一步都是「拿哈希去磁盘取文件」，没有任何转换或解压以外的计算。这也是 fsck / GC / 迁移都能做到流式处理的原因。</div>
+    </div>
+
+    <div style="margin-top:16px">
+      <div class="t" style="margin-bottom:8px">和本项目的对应关系</div>
+      <table>
+        <tr><th style="width:24%">维度</th><th style="width:38%">官方</th><th>Go 版本</th></tr>
+        <tr><td>对象目录</td><td class="mono">seafile-data/storage/{commits,fs,blocks}/{repo}/{xx}/{rest}</td><td class="mono">objects/{commits,fs,blocks}/{repo}/{xx}/{rest} —— 完全同构</td></tr>
+        <tr><td>commit / block 字节</td><td>明文 JSON / 原始字节</td><td>一致（M0 已按源码对齐）</td></tr>
+        <tr><td>fs 对象</td><td>zlib JSON</td><td>一致（读得懂官方压缩；老的明文对象用 <span class="mono">migrate</span> 转一次）</td></tr>
+        <tr><td>元数据库</td><td class="mono">seafile_db (MySQL)</td><td class="mono">meta.db (SQLite)：repos/groups/repo_shares</td></tr>
+        <tr><td>账号 / 共享</td><td class="mono">ccnet.db + seahub_db</td><td>自带 users 表 + shares 表 —— <b>没有导入器</b></td></tr>
+      </table>
+      <div class="muted" style="margin-top:8px">关键结论：<b>对象层不需要「转换」，只需要「复制」</b>；要写代码的只有中间那一行的元数据映射。</div>
+    </div>
+  </div>
+</div>
+
+<!-- migration timeline -->
+<div style="padding:22px 40px 0">
+  <div class="card">
+    <h2>③ 因此迁移可以做到「分钟级停机」</h2>
+    <div class="cap">对象只增不改、块名即内容哈希 —— 在线 rsync 到的副本天然是一致的，不需要停下来算哈希或重写字节。</div>
+
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:0;align-items:stretch">
+      <div style="padding:12px 14px;border:1px solid var(--line);border-radius:10px 0 0 10px;background:#fff">
+        <div class="t">1. 预热复制（在线）</div>
+        <div class="muted" style="margin-top:4px">rsync 三类对象到新盘/新机。业务照常跑，小时级，随数据量线性。</div>
+        <div class="muted" style="margin-top:4px">旧服务同时继续写新对象，不影响已复制的部分。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;background:#fff">
+        <div class="t">2. 冻结写入</div>
+        <div class="muted" style="margin-top:4px">停 seaf-server（或切只读）。这一秒起不再产生新 commit。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;background:#fff">
+        <div class="t">3. 收尾增量 + 元数据</div>
+        <div class="muted" style="margin-top:4px">第二次 rsync 只补新对象（通常几百 MB 内）；再把 Repo / RepoOwner / Branch / Head 导进 SQLite，秒级。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;background:#fff">
+        <div class="t">4. 校验</div>
+        <div class="muted" style="margin-top:4px">每个库取 head commit，全树遍历 + 抽块校验 SHA-1；和旧端逐库对比文件数/字节数。</div>
+      </div>
+      <div style="padding:12px 14px;border:1px solid var(--line);border-left:0;border-radius:0 10px 10px 0;background:var(--warn)">
+        <div class="t">5. 切流量</div>
+        <div class="muted" style="margin-top:4px">改 DNS / 端口，客户端重连即可。旧库原样保留，回滚就是改回去。</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px">
+      <div class="box warnbox">
+        <div class="t">真正麻烦的四块（都不在对象层）</div>
+        <div style="margin-top:6px">① 账号：ccnet 的密码哈希格式要兼容或强制重置；② 共享/群组/分享链接在 seahub_db，要写映射；③ 加密库的块是客户端加密的，服务端只能原样搬运；④ 用了 S3/Ceph 后端的部署，要先从对象存储里导出，而不是直接 rsync 磁盘。</div>
+      </div>
+      <div class="box obj">
+        <div class="t">不需要做的</div>
+        <div style="margin-top:6px">重算哈希、重新切块、重写 commit 链、解压再压缩 fs 对象、逐文件重新上传 —— 这些在「同构目录 + 同格式字节」的前提下都是白费功夫，也正是停机时间的主要来源。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>注：路径规则取自官方 <span class="mono">common/obj-backend-fs.c</span> 与 <span class="mono">common/block-backend-fs.c</span>：block 与 fs 均按 <span class="mono">{store}/{repo_id}/{id[0:2]}/{id[2:]}</span> 落盘；元数据表名取自 <span class="mono">seafile-server/server/repo-mgr.c</span>。</footer>
+</body>
+</html>

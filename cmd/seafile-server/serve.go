@@ -24,6 +24,7 @@ import (
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dataDir := fs.String("data", "", "data directory (object store + metadata)")
+	dbDSN := fs.String("db", "", "metadata DSN: mysql://user:pass@tcp(host:3306)/seafile_go (default <data>/meta.db)")
 	addr := fs.String("addr", "127.0.0.1:8082", "listen address")
 	adminEmail := fs.String("admin-email", "", "create this admin account on first run")
 	adminPass := fs.String("admin-password", "", "password for the first admin account")
@@ -44,7 +45,11 @@ func cmdServe(args []string) error {
 	// per-object fsync, then flushed once before each commit.
 	obj.SetRelaxed(true)
 
-	meta, err := db.Open(filepath.Join(*dataDir, "meta.db"))
+	metaPath := *dbDSN
+	if metaPath == "" {
+		metaPath = filepath.Join(*dataDir, "meta.db")
+	}
+	meta, err := db.OpenDSN(metaPath)
 	if err != nil {
 		return fmt.Errorf("open metadata database: %w", err)
 	}

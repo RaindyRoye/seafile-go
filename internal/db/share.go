@@ -101,9 +101,7 @@ func (s *Store) UpsertShare(sh *Share) error {
 	if sh.CTime == 0 {
 		sh.CTime = time.Now().Unix()
 	}
-	_, err := s.db.Exec(`INSERT INTO repo_shares (repo_id, share_type, target_id, permission, ctime)
-		VALUES (?,?,?,?,?) ON CONFLICT(repo_id, share_type, target_id)
-		DO UPDATE SET permission = excluded.permission`, sh.RepoID, sh.ShareType, sh.TargetID, sh.Permission, sh.CTime)
+	_, err := s.db.Exec(s.upsertShareSQL(), sh.RepoID, sh.ShareType, sh.TargetID, sh.Permission, sh.CTime)
 	return err
 }
 
@@ -205,9 +203,8 @@ func (s *Store) ListGroups(userID string, isAdmin bool) ([]*Group, error) {
 
 // AddGroupMember is idempotent.
 func (s *Store) AddGroupMember(groupID, userID string) error {
-	_, err := s.db.Exec(`INSERT INTO group_members (group_id, user_id, ctime) VALUES (?,?,?)
-		ON CONFLICT(group_id, user_id) DO NOTHING`, groupID, userID, time.Now().Unix())
-	return err
+	return s.insertIgnore(`INSERT INTO group_members (group_id, user_id, ctime) VALUES (?,?,?)`,
+		groupID, userID, time.Now().Unix())
 }
 
 // RemoveGroupMember drops a membership; the group creator keeps theirs.
