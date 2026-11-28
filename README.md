@@ -1,13 +1,14 @@
 # seafile-go
 
-用 Go 重写 Seafile 服务端。M0 阶段：**同步引擎地基**（内容定义分块、内容寻址对象、commit DAG、树遍历、完整性校验）。
+用 Go 重写 Seafile 服务端。M0 完成**同步引擎地基**（内容定义分块、内容寻址对象、commit DAG、树遍历、完整性校验）；
+M1 完成**Web 端**（账号、库管理、目录/文件 CRUD、流式切块上传与 Range 下载、版本历史与恢复、内嵌前端）。
 
 ## 当前状态
 
 | 里程碑 | 状态 |
 |---|---|
 | M0 引擎 | ✅ 完成 |
-| M1 Web 端 | ⏳ 下一步 |
+| M1 Web 端 | ✅ 完成 |
 | M2 官方客户端同步协议 | 待开工 |
 
 ## 快速验证
@@ -34,6 +35,14 @@ diff -r ./src ./out
 
 # 5. 看某个文件被切成哪些块
 ./bin/seafile-server chunk --file ./big.bin
+
+# 6. 起服务（Web UI 在 /，API 在 /api/v1）
+./bin/seafile-server serve --data ./data --addr 127.0.0.1:8082 \
+  --admin-email admin@local --admin-password admin1234 --admin-name 管理员
+
+# 7. 端到端验收（30 项断言，需要 jq）
+./scripts/dev-server.sh     # 起开发服务（127.0.0.1:18082）
+./scripts/e2e.sh
 ```
 
 ## 与原版 Seafile 的兼容点（已按源码核对）
@@ -54,15 +63,64 @@ diff -r ./src ./out
 ## 目录结构
 
 ```
-cmd/seafile-server      CLI：init/chunk/commit/export/fsck/serve(占位)
+cmd/seafile-server      CLI：init/chunk/commit/export/fsck/useradd/serve
 internal/chunker        Rabin 指纹 + CDC 切块
-internal/store          对象存储抽象 + local 实现（s3 待 M1）
-internal/core           对象模型（file/dir/commit）、建树、导出、fsck
+internal/store          对象存储抽象 + local 实现（含批量落盘 relaxed 模式），s3 待后续
+internal/core           对象模型（file/dir/commit）、建树/改树、Range 读、导出、fsck
+internal/db             SQLite 元数据库（users/tokens/repos/repo_log）
+internal/auth           密码哈希、令牌、登录限流、输入校验
+internal/server         HTTP API（认证、库 CRUD、目录/文件、历史/恢复）
+internal/web            内嵌单页前端（go:embed）
+scripts/                dev-server.sh / e2e.sh
 ```
 
-## 已知限制（M0 范围外）
+## Web 端
 
-- 对象序列化目前不压缩（原版 v1 对象经 zlib 落盘，读取时按魔数识别）；上线前需补 `seaf_obj_store` 的压缩兼容。
+打开 `http://<host>:<port>/` 即是内嵌单页文件管理器（`go:embed`，无外部依赖）：
+
+- 登录 / 库列表 / 面包屑导航；目录**单击**即进入（触屏也能用），文件双击下载
+- 拖拽上传（XHR 进度托盘）+ 上传按钮；一次多选 → **只产生 1 个 commit**
+- 新建文件夹（支持 `/a/b/c` 多级一次建）、重命名 / 跨目录移动、删除（目录递归）
+- 文件版本历史弹窗 + 一键恢复；历史里只列**真正改过该文件**的提交
+- 深浅色自适应
+
+| 库视图 | 嵌套目录 | 版本历史 |
+|---|---|---|
+| ![库视图](docs/ui/library.png) | ![嵌套目录](docs/ui/folder.png) | ![版本历史](docs/ui/history.png) |
+
+## HTTP API（前缀 `/api/v1`）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/auth/login` | 登录，返回 token（Bearer 或 cookie） |
+| POST | `/auth/logout` | 注销当前 token |
+| GET | `/me` | 当前用户 |
+| GET | `/server-info` | 服务端能力/版本 |
+| GET/POST | `/repos` | 列库 / 建库 |
+| PATCH/DELETE | `/repos/{id}` | 改名 / 删除 |
+| GET | `/repos/{id}/status` | head、大小、文件数 |
+| GET | `/repos/{id}/dir?path=&commit=` | 列目录（可看历史快照） |
+| POST | `/repos/{id}/mkdir` | 建目录（多级、幂等） |
+| DELETE | `/repos/{id}/entry?path=` | 删文件/目录（目录递归） |
+| POST | `/repos/{id}/rename` | 改名 / 跨目录移动 |
+| PUT | `/repos/{id}/file?path=&name=` | raw 上传（流式切块） |
+| POST | `/repos/{id}/files?path=` | multipart 批量上传 |
+| GET | `/repos/{id}/file?path=&commit=` | 下载，支持单段 Range（含 suffix、416） |
+| GET | `/repos/{id}/commits?limit=` | 提交列表 |
+| GET | `/repos/{id}/history?path=` | 单文件版本历史 |
+| POST | `/repos/{id}/restore` | 恢复到某个历史版本（生成新 commit） |
+
+设计要点：
+
+- 每个库一把互斥锁串行化写；读取无锁（对象不可变）。
+- 恢复历史不重写 commit 链，而是产生新 commit，历史永不失真。
+- `POST /files` 的批量上传先在内存里 staging 每一棵子树，末尾只写一个 commit（下载/历史才不会被碎片提交淹没）。
+- 所有写路径先 `Sync()` 再落 commit，保证 commit 不会指向未落盘的块。
+
+## 已知限制
+
+- 对象序列化目前不压缩（原版 v1 对象经 zlib 落盘，读取时按魔数识别）；接官方客户端前需补压缩兼容。
 - 只有 local 存储后端，S3/RustFS 由同一 `Store` 接口扩展。
-- 无并发写锁、无 GC、无加密库、无 Web/协议层。
-- 每对象一次 fsync，小文件批量提交偏慢（见 `docs/bench.md`）。
+- 无 GC、无加密库、无 WebDAV、未验证手机 App。
+- 前端是自研单页，不复用原版 sea-ui；桌面/移动客户端尚未开工（M2）。
+- 库级写锁是进程内的，多实例部署需要换成分布式锁。

@@ -12,7 +12,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `seafile-go — Seafile server rewritten in Go (M0 engine)
+	fmt.Fprintf(os.Stderr, `seafile-go — Seafile server rewritten in Go
 
 usage: seafile-server <command> [flags]
 
@@ -22,7 +22,8 @@ commands:
   commit   build a directory tree + commit from a local folder
   export   materialise a commit into a folder
   fsck     verify reachability of a repository
-  serve    start the HTTP server (M1, not implemented yet)
+  useradd  create an account
+  serve    start the HTTP server (web UI + REST API)
 `)
 }
 
@@ -43,8 +44,10 @@ func main() {
 		err = cmdExport(os.Args[2:])
 	case "fsck":
 		err = cmdFsck(os.Args[2:])
+	case "useradd":
+		err = cmdUserAdd(os.Args[2:])
 	case "serve":
-		log.Println("serve: M1 target, HTTP sync API is not implemented yet")
+		err = cmdServe(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -115,8 +118,15 @@ func cmdCommit(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Bulk import: skip per-object fsync, flush once before writing the commit.
+	if os.Getenv("SEAFILE_NO_BATCH") == "" {
+		st.SetRelaxed(true)
+	}
 	rootID, err := core.WriteTreeFromDisk(st, *repoID, *src, *creatorName)
 	if err != nil {
+		return err
+	}
+	if err := st.Sync(); err != nil {
 		return err
 	}
 	c := core.NewCommit(rootID, *repoID, *creator, *creatorName, *desc, core.NowUnix(), *parent, *repoName, *repoDesc)

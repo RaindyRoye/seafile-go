@@ -118,14 +118,21 @@ func WriteTreeFromDisk(st store.Store, repoID, root, modifier string) (string, e
 	return SaveDirObject(st, repoID, &d)
 }
 
-// SaveCommit stores a commit object.
+// SaveCommit stores a commit object. Commit objects are written durably:
+// their blocks must already be on stable storage.
 func SaveCommit(st store.Store, c *Commit) error {
 	if has, err := st.Has(store.Commits, c.RepoID, c.CommitID); err != nil {
 		return err
 	} else if has {
 		return nil
 	}
-	return st.Put(store.Commits, c.RepoID, c.CommitID, c.Marshal())
+	data := c.Marshal()
+	if d, ok := st.(interface {
+		PutDurable(store.Kind, string, string, []byte) error
+	}); ok {
+		return d.PutDurable(store.Commits, c.RepoID, c.CommitID, data)
+	}
+	return st.Put(store.Commits, c.RepoID, c.CommitID, data)
 }
 
 // LoadCommit reads and parses a commit.

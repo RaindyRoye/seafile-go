@@ -239,3 +239,80 @@ func TestFsckDetectsMissingAndOrphans(t *testing.T) {
 		t.Fatal("sanity")
 	}
 }
+
+// Regression: mkdir of a multi-level path used to lose the last component
+// because the empty-directory rule was applied one level too high.
+func TestMkdirNestedChain(t *testing.T) {
+	st, err := store.NewLocal(filepath.Join(t.TempDir(), "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &Tree{St: st, RepoID: "0123456789012345678901234567890123456789"}
+	mtime := int64(1700000000)
+
+	root, changed, err := tr.Mkdir(EmptyID, SplitPath("/docs/2026/notes"), mtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || root == EmptyID {
+		t.Fatalf("expected a new root object, changed=%v id=%s", changed, root)
+	}
+
+	// every level must be reachable and the leaf must be a real directory entry
+	for _, p := range []string{"/docs", "/docs/2026", "/docs/2026/notes"} {
+		id, err := tr.ResolveDir(root, SplitPath(p))
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		if p == "/docs/2026/notes" && id != EmptyID {
+			t.Fatalf("leaf dir should be empty, got %s", id)
+		}
+	}
+
+	// parent chain stores the child under the right name
+	d, err := LoadDir(st, tr.RepoID, mustDir(t, tr, root, "/docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Entries) != 1 || d.Entries[0].Name != "2026" || d.Entries[0].Mode != ModeDir {
+		t.Fatalf("docs should hold exactly 2026, got %+v", d.Entries)
+	}
+
+	// an existing path is a no-op and must not create a new commit
+	again, changed2, err := tr.Mkdir(root, SplitPath("/docs/2026"), mtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed2 || again != root {
+		t.Fatalf("mkdir on existing path changed the tree: changed=%v id=%s", changed2, again)
+	}
+
+	// a partially existing path fills in only the missing tail
+	root2, changed3, err := tr.Mkdir(root, SplitPath("/docs/2026/extra"), mtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed3 {
+		t.Fatal("expected a change")
+	}
+	kids, err := LoadDir(st, tr.RepoID, mustDir(t, tr, root2, "/docs/2026"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kids.Entries) != 2 {
+		t.Fatalf("2026 should now hold notes+extra, got %d", len(kids.Entries))
+	}
+	// untouched subtree keeps its id (functional update)
+	if id, _ := tr.ResolveDir(root2, SplitPath("/docs/2026/notes")); id != EmptyID {
+		t.Fatalf("untouched subtree id drifted: %s", id)
+	}
+}
+
+func mustDir(t *testing.T, tr *Tree, root, p string) string {
+	t.Helper()
+	id, err := tr.ResolveDir(root, SplitPath(p))
+	if err != nil {
+		t.Fatalf("%s: %v", p, err)
+	}
+	return id
+}

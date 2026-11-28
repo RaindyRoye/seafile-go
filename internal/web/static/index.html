@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seafile Go</title>
+<style>
+:root{
+  --bg:#f7f8fa; --panel:#fff; --line:#e6e8ec; --text:#1b2430; --muted:#6b7684;
+  --accent:#2f6fed; --accent-weak:#eaf1ff; --danger:#d33; --ok:#12805c;
+  --radius:8px;
+}
+@media (prefers-color-scheme: dark){
+  :root{--bg:#14171c;--panel:#1b1f26;--line:#2a3038;--text:#e6e9ee;--muted:#8b95a3;
+        --accent:#5b8dff;--accent-weak:#1e2a44;--danger:#ff6b6b;--ok:#4ecb9b;}
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--text);height:100vh;overflow:hidden}
+button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(--line);background:var(--panel);
+  color:var(--text);padding:6px 12px;transition:background .15s,border-color .15s}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{filter:brightness(1.06);color:#fff}
+button.ghost{border-color:transparent;background:transparent;padding:4px 8px}
+button.danger:hover{border-color:var(--danger);color:var(--danger)}
+input{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--panel);color:var(--text);width:100%}
+input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-weak)}
+
+/* login */
+#login{height:100vh;display:flex;align-items:center;justify-content:center}
+#login form{width:340px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:28px;
+  box-shadow:0 10px 40px rgba(0,0,0,.06)}
+#login h1{margin:0 0 4px;font-size:20px;letter-spacing:-.2px}
+#login p{margin:0 0 20px;color:var(--muted);font-size:13px}
+#login label{display:block;margin:12px 0 6px;font-size:12px;color:var(--muted)}
+#login button{width:100%;margin-top:18px;padding:10px}
+#loginMsg{color:var(--danger);font-size:13px;min-height:18px;margin-top:10px}
+
+/* shell */
+#app{display:none;height:100vh;grid-template-columns:250px 1fr}
+#app.on{display:grid}
+#side{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+#brand{padding:16px 16px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+#brand b{font-size:15px;letter-spacing:-.2px}
+#brand small{display:block;color:var(--muted);font-weight:400;font-size:11px}
+#repos{overflow:auto;flex:1;padding:6px}
+.repo{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:var(--radius);cursor:pointer;
+  color:var(--text);border:1px solid transparent}
+.repo:hover{background:var(--bg)}
+.repo.active{background:var(--accent-weak);border-color:var(--accent-weak);color:var(--accent)}
+.repo .ico{width:16px;height:16px;flex:none;opacity:.75}
+.repo .meta{min-width:0;flex:1}
+.repo .meta div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.repo .meta span{color:var(--muted);font-size:11px}
+#sideFoot{padding:10px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+#sideFoot .who{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* main */
+#main{display:flex;flex-direction:column;min-width:0;min-height:0}
+#bar{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);
+  background:var(--panel)}
+#crumb{flex:1;min-width:0;overflow:auto;white-space:nowrap;font-size:13px}
+#crumb a{color:var(--muted);text-decoration:none;cursor:pointer}
+#crumb a:hover{color:var(--accent)}
+#crumb .cur{color:var(--text);font-weight:600}
+#list{flex:1;overflow:auto;padding:0 0 40px}
+table{width:100%;border-collapse:collapse}
+thead th{position:sticky;top:0;background:var(--bg);text-align:left;font-size:11px;letter-spacing:.05em;
+  text-transform:uppercase;color:var(--muted);padding:10px 16px;border-bottom:1px solid var(--line);z-index:1}
+tbody tr{cursor:default;border-bottom:1px solid transparent}
+tbody tr:hover{background:var(--panel)}
+td{padding:9px 16px;vertical-align:middle}
+td.name{display:flex;align-items:center;gap:10px;min-width:0}
+td.name .t{width:15px;height:15px;flex:none;opacity:.7}
+td.name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.num{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;width:100px}
+td.act{width:190px;text-align:right;white-space:nowrap;opacity:0;transition:opacity .12s}
+tbody tr:hover td.act{opacity:1}
+#empty{padding:80px 20px;text-align:center;color:var(--muted)}
+#empty h3{margin:0 0 6px;color:var(--text);font-weight:600}
+#empty p{margin:0;font-size:13px}
+
+/* drag overlay */
+#drop{position:fixed;inset:0;background:rgba(47,111,237,.12);border:2px dashed var(--accent);
+  display:none;align-items:center;justify-content:center;z-index:20;font-size:16px;color:var(--accent);
+  backdrop-filter:blur(2px)}
+#app.on #drop.show{display:flex}
+
+/* upload tray */
+#tray{position:fixed;right:18px;bottom:18px;width:320px;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.14);display:none;overflow:hidden;z-index:15}
+#tray.on{display:block}
+#trayHead{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;
+  align-items:center;font-size:13px;font-weight:600}
+#trayBody{max-height:220px;overflow:auto}
+.up{padding:8px 12px;font-size:12px;border-bottom:1px solid var(--line)}
+.up:last-child{border-bottom:0}
+.up .row{display:flex;justify-content:space-between;gap:8px}
+.up .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.up .bar{height:3px;background:var(--line);border-radius:2px;margin-top:6px;overflow:hidden}
+.up .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.up.err .bar i{background:var(--danger)}
+.up.ok .bar i{background:var(--ok)}
+
+/* modal */
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;
+  justify-content:center;z-index:25;padding:20px}
+#modal.on{display:flex}
+#modalBox{background:var(--panel);border-radius:12px;max-width:640px;width:100%;max-height:80vh;
+  display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.25);overflow:hidden}
+#modalHead{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+#modalHead b{font-size:14px}
+#modalBody{overflow:auto;padding:6px 0}
+#modalBody .ver{padding:10px 16px;display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line)}
+#modalBody .ver:last-child{border-bottom:0}
+#modalBody .ver .d{font-size:12px;color:var(--muted)}
+#modalBody .ver .m{font-weight:500}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:#1b2430;color:#fff;
+  padding:9px 16px;border-radius:20px;font-size:13px;opacity:0;pointer-events:none;transition:.22s;z-index:30}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+
+<div id="login">
+  <form id="loginForm" autocomplete="on">
+    <h1>Seafile Go</h1>
+    <p>用 Go 重写的 Seafile 服务端</p>
+    <label for="email">邮箱</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">密码</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">登录</button>
+    <div id="loginMsg"></div>
+  </form>
+</div>
+
+<div id="app">
+  <aside id="side">
+    <div id="brand">
+      <div><b>Seafile Go</b><small id="verLabel">0.1.0-m1</small></div>
+      <button class="ghost" id="newRepo" title="新建资料库">+</button>
+    </div>
+    <div id="repos"></div>
+    <div id="sideFoot">
+      <span class="who" id="who"></span>
+      <button class="ghost" id="logout" title="退出登录">退出</button>
+    </div>
+  </aside>
+
+  <section id="main">
+    <div id="bar">
+      <div id="crumb"></div>
+      <button class="ghost" id="btnRefresh" title="刷新">刷新</button>
+      <button class="ghost" id="btnNewFolder">新建文件夹</button>
+      <button class="primary" id="btnUpload">上传文件</button>
+      <input id="fileInput" type="file" multiple hidden>
+    </div>
+    <div id="list"></div>
+  </section>
+</div>
+
+<div id="drop">松开即可上传到当前目录</div>
+
+<div id="tray">
+  <div id="trayHead"><span>传输任务</span><button class="ghost" id="trayClose">收起</button></div>
+  <div id="trayBody"></div>
+</div>
+
+<div id="modal">
+  <div id="modalBox">
+    <div id="modalHead"><b id="modalTitle">版本历史</b><button class="ghost" id="modalClose">关闭</button></div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], repo: null, path: '/' };
+
+// ---------- helpers ----------
+function toast(msg, ms = 2400) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('on'), ms);
+}
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  const u = ['KB','MB','GB','TB'];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return (n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + u[i];
+}
+function fmtTime(sec) {
+  if (!sec) return '—';
+  const d = new Date(sec * 1000);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  if (opts.body && !(opts.body instanceof FormData) && !headers['Content-Type'])
+    headers['Content-Type'] = 'application/json';
+  const res = await fetch('/api/v1' + path, Object.assign({}, opts, { headers }));
+  if (res.status === 401) { logout(false); throw new Error('未登录'); }
+  const ct = res.headers.get('Content-Type') || '';
+  if (!res.ok) {
+    let msg = res.statusText;
+    if (ct.includes('json')) { try { const j = await res.json(); msg = j.error || msg; } catch(e){} }
+    throw new Error(msg);
+  }
+  if (res.status === 204) return null;
+  if (ct.includes('json')) return res.json();
+  return res;
+}
+
+// ---------- auth ----------
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#loginMsg').textContent = '';
+  try {
+    const r = await fetch('/api/v1/auth/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ email: $('#email').value.trim(), password: $('#password').value })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || '登录失败');
+    state.token = j.token;
+    state.user = j.user;
+    localStorage.setItem('sf_token', j.token);
+    boot();
+  } catch (err) {
+    $('#loginMsg').textContent = err.message;
+  }
+});
+
+function logout(callApi = true) {
+  if (callApi) fetch('/api/v1/auth/logout', { method: 'POST',
+    headers: state.token ? { Authorization: 'Bearer ' + state.token } : {} }).catch(()=>{});
+  state.token = ''; state.user = null; state.repo = null; state.repos = [];
+  localStorage.removeItem('sf_token');
+  $('#app').classList.remove('on');
+  $('#login').style.display = 'flex';
+}
+
+$('#logout').addEventListener('click', () => logout(true));
+
+// ---------- boot ----------
+async function boot() {
+  try {
+    if (state.token) {
+      if (!state.user) state.user = await api('/me');
+      const info = await api('/server-info');
+      $('#verLabel').textContent = info.version;
+      $('#who').textContent = (state.user.name || state.user.email);
+      $('#login').style.display = 'none';
+      $('#app').classList.add('on');
+      await loadRepos();
+      return;
+    }
+  } catch (err) {
+    // token invalid
+  }
+  $('#login').style.display = 'flex';
+}
+if (!state.token) { boot(); } else { boot(); }
+
+// ---------- repos ----------
+const ICON_DIR = '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2h4l1.3 1.6h6.9v7.4a.7.7 0 0 1-.7.7H2.5a.7.7 0 0 1-.7-.7V4.9a.7.7 0 0 1 .7-.7z"/></svg>';
+
+async function loadRepos() {
+  const r = await api('/repos');
+  state.repos = r.repos || [];
+  const box = $('#repos');
+  box.innerHTML = state.repos.map(x => `
+    <div class="repo" data-id="${esc(x.id)}">
+      ${ICON_DIR}
+      <div class="meta"><div>${esc(x.name)}</div><span>${fmtSize(x.size)} · ${x.files} 个文件</span></div>
+    </div>`).join('') || `<div style="padding:14px;color:var(--muted);font-size:12px">还没有资料库，点右上角 + 新建</div>`;
+  box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
+  if (!state.repo && state.repos.length) await openRepo(state.repos[0].id);
+  else if (state.repo) {
+    const cur = state.repos.find(x => x.id === state.repo.id);
+    if (cur) { state.repo = cur; markActive(); }
+    else {
+      // the open library vanished (deleted elsewhere) — fall back instead of
+      // leaving a stale listing on screen
+      state.repo = null; state.path = '/';
+      clearView();
+      if (state.repos.length) await openRepo(state.repos[0].id);
+    }
+  }
+}
+
+function clearView() {
+  $('#crumb').innerHTML = '';
+  $('#list').innerHTML = `<div id="empty"><h3>还没有资料库</h3><p>点右上角 + 新建一个</p></div>`;
+}
+
+function markActive() {
+  document.querySelectorAll('.repo').forEach(el => {
+    el.classList.toggle('active', state.repo && el.dataset.id === state.repo.id);
+  });
+}
+
+$('#newRepo').addEventListener('click', async () => {
+  const name = prompt('新资料库名称');
+  if (!name) return;
+  try {
+    const r = await api('/repos', { method: 'POST', body: JSON.stringify({ name, desc: '' }) });
+    await loadRepos();
+    openRepo(r.repo.id);
+    toast('资料库已创建');
+  } catch (err) { toast(err.message); }
+});
+
+async function openRepo(id) {
+  const repo = state.repos.find(x => x.id === id) || (await api('/repos/' + id + '/status')).repo;
+  state.repo = repo;
+  state.path = '/';
+  markActive();
+  await loadDir();
+}
+
+// ---------- listing ----------
+function crumbHTML(path) {
+  const parts = path.split('/').filter(Boolean);
+  let acc = '';
+  let out = `<a data-p="/">${esc(state.repo.name)}</a>`;
+  for (const p of parts) {
+    acc += '/' + p;
+    out += ` / <a data-p="${esc(acc)}">${esc(p)}</a>`;
+  }
+  return out;
+}
+
+async function loadDir() {
+  if (!state.repo) return;
+  const p = state.path;
+  let data;
+  try {
+    data = await api(`/repos/${state.repo.id}/dir?path=${encodeURIComponent(p)}`);
+  } catch (err) {
+    if (p !== '/') { state.path = '/'; return loadDir(); }
+    // library deleted or head broken: resync the list, do not strand the view
+    if (/not found/i.test(err.message)) { await loadRepos(); return; }
+    toast(err.message);
+    return;
+  }
+  const crumbs = crumbHTML(p);
+  $('#crumb').innerHTML = crumbs;
+  $('#crumb').querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
+    state.path = a.dataset.p;
+    loadDir();
+  }));
+  // current node bold
+  const last = $('#crumb').querySelectorAll('a');
+  if (last.length) { last[last.length-1].classList.add('cur'); }
+
+  const entries = (data.entries || []).slice().sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+    return a.name.localeCompare(b.name, 'zh');
+  });
+
+  if (!entries.length) {
+    $('#list').innerHTML = `<div id="empty"><h3>这个目录是空的</h3><p>把文件拖进窗口，或点右上角「上传文件」</p></div>`;
+    return;
+  }
+
+  const rows = entries.map(e => `
+    <tr data-name="${esc(e.name)}" data-type="${e.type}">
+      <td class="name">
+        ${e.type === 'dir'
+          ? '<svg class="t" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2h4l1.3 1.6h6.9v7.4a.7.7 0 0 1-.7.7H2.5a.7.7 0 0 1-.7-.7V4.9a.7.7 0 0 1 .7-.7z"/></svg>'
+          : '<svg class="t" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 1.8h6l3 3v9.4a.7.7 0 0 1-.7.7H3.5a.7.7 0 0 1-.7-.7V2.5a.7.7 0 0 1 .7-.7z"/><path d="M9.3 1.9v3.1h3.1"/></svg>'}
+        <span>${esc(e.name)}</span>
+      </td>
+      <td class="num">${e.type === 'dir' ? '—' : fmtSize(e.size)}</td>
+      <td class="num">${fmtTime(e.mtime)}</td>
+      <td class="act">
+        ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
+        <button class="ghost" data-a="rename">重命名</button>
+        <button class="ghost danger" data-a="delete">删除</button>
+      </td>
+    </tr>`).join('');
+
+  $('#list').innerHTML = `
+    <table><thead><tr><th>名称</th><th>大小</th><th>修改时间</th><th></th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+
+  $('#list').querySelectorAll('tr[data-name]').forEach(tr => {
+    const name = tr.dataset.name, type = tr.dataset.type;
+    // single click navigates: double-click never fires on touch screens
+    tr.addEventListener('click', () => {
+      if (type === 'dir') { state.path = joinPath(state.path, name); loadDir(); }
+    });
+    tr.addEventListener('dblclick', () => { if (type === 'file') downloadFile(joinPath(state.path, name)); });
+    tr.querySelectorAll('button[data-a]').forEach(b => b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const a = b.dataset.a;
+      if (a === 'download') downloadFile(joinPath(state.path, name));
+      if (a === 'history') showHistory(joinPath(state.path, name));
+      if (a === 'rename') renameEntry(name, type);
+      if (a === 'delete') deleteEntry(name, type);
+    }));
+  });
+}
+
+function joinPath(base, name) {
+  return (base === '/' ? '' : base) + '/' + name;
+}
+
+// ---------- mutations ----------
+$('#btnNewFolder').addEventListener('click', async () => {
+  if (!state.repo) return;
+  const name = prompt('文件夹名称');
+  if (!name) return;
+  try {
+    await api(`/repos/${state.repo.id}/mkdir`, {
+      method: 'POST', body: JSON.stringify({ path: joinPath(state.path, name) })
+    });
+    await loadRepos(); loadDir(); toast('文件夹已创建');
+  } catch (err) { toast(err.message); }
+});
+
+async function renameEntry(name, type) {
+  const next = prompt('新名称', name);
+  if (!next || next === name) return;
+  try {
+    await api(`/repos/${state.repo.id}/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ from: joinPath(state.path, name), to: joinPath(state.path, next) })
+    });
+    await loadRepos(); loadDir(); toast('已重命名');
+  } catch (err) { toast(err.message); }
+}
+
+async function deleteEntry(name, type) {
+  if (!confirm(`确定删除「${name}」？`)) return;
+  try {
+    await api(`/repos/${state.repo.id}/entry?path=${encodeURIComponent(joinPath(state.path, name))}`,
+      { method: 'DELETE' });
+    await loadRepos(); loadDir(); toast('已删除');
+  } catch (err) { toast(err.message); }
+}
+
+async function downloadFile(p) {
+  try {
+    const res = await fetch(`/api/v1/repos/${state.repo.id}/file?path=${encodeURIComponent(p)}`,
+      { headers: { Authorization: 'Bearer ' + state.token } });
+    if (!res.ok) throw new Error('下载失败');
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = p.split('/').pop();
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (err) { toast(err.message); }
+}
+
+// ---------- upload ----------
+$('#btnUpload').addEventListener('click', () => $('#fileInput').click());
+$('#fileInput').addEventListener('change', (e) => {
+  uploadFiles(Array.from(e.target.files));
+  e.target.value = '';
+});
+
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => {
+  if (!state.repo) return;
+  e.preventDefault(); dragDepth++; $('#drop').classList.add('show');
+});
+window.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) $('#drop').classList.remove('show');
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault(); dragDepth = 0; $('#drop').classList.remove('show');
+  if (!state.repo) return;
+  uploadFiles(Array.from(e.dataTransfer.files || []));
+});
+
+function uploadFiles(files) {
+  if (!files.length) return;
+  const tray = $('#tray');
+  tray.classList.add('on');
+  const target = state.path;
+  const repo = state.repo;
+
+  const items = files.map(f => ({ file: f, el: null }));
+  const body = $('#trayBody');
+  body.innerHTML = items.map((it, i) => `
+    <div class="up" id="up${i}">
+      <div class="row"><span class="nm">${esc(it.file.name)}</span><span class="st">等待</span></div>
+      <div class="bar"><i></i></div>
+    </div>`).join('');
+  items.forEach((it, i) => it.el = body.querySelector('#up' + i));
+
+  let done = 0, failed = 0;
+  const finish = () => {
+    if (done + failed === items.length) {
+      loadRepos().then(loadDir);
+      if (failed) toast(`完成 ${done} 个，失败 ${failed} 个`);
+      else toast(`已上传 ${done} 个文件`);
+    }
+  };
+
+  for (const it of items) {
+    const fd = new FormData();
+    fd.append('file', it.file, it.file.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/v1/repos/${repo.id}/files?path=${encodeURIComponent(target)}`);
+    xhr.setRequestHeader('Authorization', 'Bearer ' + state.token);
+    const st = it.el.querySelector('.st'), bar = it.el.querySelector('.bar i');
+    st.textContent = '上传中';
+    xhr.upload.addEventListener('progress', (e) => {
+      if (e.lengthComputable) bar.style.width = (e.loaded / e.total * 100).toFixed(0) + '%';
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        it.el.classList.add('ok'); st.textContent = '完成'; bar.style.width = '100%'; done++;
+      } else {
+        it.el.classList.add('err'); st.textContent = '失败'; failed++;
+      }
+      finish();
+    });
+    xhr.addEventListener('error', () => {
+      it.el.classList.add('err'); st.textContent = '失败'; failed++; finish();
+    });
+    xhr.send(fd);
+  }
+}
+
+$('#trayClose').addEventListener('click', () => $('#tray').classList.remove('on'));
+
+// ---------- history ----------
+async function showHistory(p) {
+  $('#modalTitle').textContent = '版本历史 · ' + p.split('/').pop();
+  const body = $('#modalBody');
+  body.innerHTML = '<div style="padding:16px;color:var(--muted)">加载中…</div>';
+  $('#modal').classList.add('on');
+  try {
+    const r = await api(`/repos/${state.repo.id}/history?path=${encodeURIComponent(p)}`);
+    const vs = r.versions || [];
+    if (!vs.length) { body.innerHTML = '<div style="padding:16px;color:var(--muted)">没有历史记录</div>'; return; }
+    body.innerHTML = vs.map(v => `
+      <div class="ver">
+        <div>
+          <div class="m">${esc(v.desc || '(无描述)')}</div>
+          <div class="d">${esc(v.creator || '—')} · ${fmtTime(v.ctime)} · ${fmtSize(v.size)} · ${esc(String(v.commit).slice(0,8))}</div>
+        </div>
+        <button data-c="${esc(v.commit)}">恢复此版本</button>
+      </div>`).join('');
+    body.querySelectorAll('button[data-c]').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('把这个文件恢复到此版本？会生成一个新版本，历史不会丢失。')) return;
+      try {
+        await api(`/repos/${state.repo.id}/restore`, {
+          method: 'POST', body: JSON.stringify({ path: p, commit: b.dataset.c })
+        });
+        $('#modal').classList.remove('on');
+        await loadRepos(); loadDir(); toast('已恢复到该版本');
+      } catch (err) { toast(err.message); }
+    }));
+  } catch (err) {
+    body.innerHTML = `<div style="padding:16px;color:var(--danger)">${esc(err.message)}</div>`;
+  }
+}
+$('#modalClose').addEventListener('click', () => $('#modal').classList.remove('on'));
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.remove('on'); });
+
+$('#btnRefresh').addEventListener('click', () => { loadRepos().then(loadDir); });
+
+// keyboard: Esc closes modal
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').classList.remove('on'); });
+
+})();
+</script>
+</body>
+</html>

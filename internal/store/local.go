@@ -12,6 +12,10 @@ import (
 // Local keeps objects on a local filesystem with Seafile's on-disk layout.
 type Local struct {
 	root string
+
+	// relaxed skips fsync on individual objects; Sync() flushes them all at
+	// once. Used for bulk uploads where the commit is written after Sync().
+	relaxed bool
 }
 
 // NewLocal opens (and creates) a local object store.
@@ -28,6 +32,10 @@ func NewLocal(root string) (*Local, error) {
 	}
 	return &Local{root: abs}, nil
 }
+
+// SetRelaxed enables batched durability: objects are written atomically but
+// without fsync. Call Sync() before persisting a commit.
+func (l *Local) SetRelaxed(v bool) { l.relaxed = v }
 
 // Root returns the store root directory.
 func (l *Local) Root() string { return l.root }
@@ -83,6 +91,17 @@ func (l *Local) Has(kind Kind, repoID, id string) (bool, error) {
 }
 
 func (l *Local) Put(kind Kind, repoID, id string, data []byte) error {
+	return l.put(kind, repoID, id, data, !l.relaxed)
+}
+
+// PutDurable writes an object and flushes it to stable storage regardless of
+// the store's relaxed mode. Used for commit objects, which must survive a
+// crash after the blocks they reference have been synced.
+func (l *Local) PutDurable(kind Kind, repoID, id string, data []byte) error {
+	return l.put(kind, repoID, id, data, true)
+}
+
+func (l *Local) put(kind Kind, repoID, id string, data []byte, fsync bool) error {
 	p, err := l.path(kind, repoID, id)
 	if err != nil {
 		return err
@@ -103,6 +122,12 @@ func (l *Local) Put(kind Kind, repoID, id string, data []byte) error {
 		tmp.Close()
 		return err
 	}
+	if !fsync {
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		return os.Rename(tmpName, p)
+	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
@@ -110,7 +135,16 @@ func (l *Local) Put(kind Kind, repoID, id string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, p)
+	if err := os.Rename(tmpName, p); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(p))
+}
+
+// Sync flushes every object written so far to stable storage. It is a no-op
+// when the platform has no syncfs; individual objects are still atomic.
+func (l *Local) Sync() error {
+	return syncDir(l.root)
 }
 
 func (l *Local) Get(kind Kind, repoID, id string) ([]byte, error) {
