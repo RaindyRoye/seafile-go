@@ -1,7 +1,7 @@
-# Seafile-Go 架构与实施规划（v0.1 草案）
+# Seafile-Go 架构与实施规划（v0.7）
 
 > 目标：用 Go 单二进制重写 Seafile 服务端，做到「Web 端 ↔ 桌面客户端」双端实时一致，块级增量同步，保留原版内容寻址/commit DAG 的核心语义。
-> 状态：v0.6。**M0 已交付**（引擎）：CDC 与原版 C 逐字节一致，对象/commit 格式对齐源码，commit→export 往返一致，增量提交单字节改动仅新增 4 个对象。**M1 已交付**（Web 端）：账号、库 CRUD、目录/文件操作、流式切块上传、Range 下载、版本历史与恢复、内嵌单页前端；端到端 32 项断言 + 2 个 HTTP 集成测试全绿。实现与基线见 `README.md`、`docs/bench.md`、`docs/ui/`；**M2 已交付**（官方客户端兼容）：`/api2` 认证链 + `/seafhttp` 同步协议，官方 seaf-daemon 8.0.5 双向同步实测通过（含 3 MB 文件逐字节一致），树对象改为 zlib 落盘并提供 `migrate` 迁移老库。协议细则见 `docs/m2-protocol.md`；**M2.5 已交付**（移动端文件访问层）：按开源 iOS 客户端源码对齐 per-file REST（目录、下载地址、上传链接、改名/移动/删除、缩略图）与 `/seafhttp/files`、`upload-api`，补 `Range` 与 HMAC 访问令牌；回放 28 项断言全绿，真机未点按（Android/iOS 上架包闭源）。细则见 `docs/mobile.md`；**M3 已交付**（回收站与 GC）：删除只摘指针、object id 进 `trash` 表，恢复是纯指针操作；`SEAFILE_TRASH_DAYS`（默认 30）+ 每 6 小时过期清理；`seafile-server gc` 从全部 commit 与回收站标记可达对象，扫描删除孤儿并默认跳过 24 小时内写入。7 项 Web e2e + 两组 Go 测试覆盖冲突改名、父目录消失、目录整棵恢复、孤儿块回收。细则见 `docs/m3-trash-gc.md`；下一站 M4（共享/组库与权限模型，或 S3 后端）。
+> 状态：v0.7。**M0 已交付**（引擎）：CDC 与原版 C 逐字节一致，对象/commit 格式对齐源码，commit→export 往返一致，增量提交单字节改动仅新增 4 个对象。**M1 已交付**（Web 端）：账号、库 CRUD、目录/文件操作、流式切块上传、Range 下载、版本历史与恢复、内嵌单页前端；端到端 32 项断言 + 2 个 HTTP 集成测试全绿。实现与基线见 `README.md`、`docs/bench.md`、`docs/ui/`；**M2 已交付**（官方客户端兼容）：`/api2` 认证链 + `/seafhttp` 同步协议，官方 seaf-daemon 8.0.5 双向同步实测通过（含 3 MB 文件逐字节一致），树对象改为 zlib 落盘并提供 `migrate` 迁移老库。协议细则见 `docs/m2-protocol.md`；**M2.5 已交付**（移动端文件访问层）：按开源 iOS 客户端源码对齐 per-file REST（目录、下载地址、上传链接、改名/移动/删除、缩略图）与 `/seafhttp/files`、`upload-api`，补 `Range` 与 HMAC 访问令牌；回放 28 项断言全绿，真机未点按（Android/iOS 上架包闭源）。细则见 `docs/mobile.md`；**M3 已交付**（回收站与 GC）：删除只摘指针、object id 进 `trash` 表，恢复是纯指针操作；`SEAFILE_TRASH_DAYS`（默认 30）+ 每 6 小时过期清理；`seafile-server gc` 从全部 commit 与回收站标记可达对象，扫描删除孤儿并默认跳过 24 小时内写入。7 项 Web e2e + 两组 Go 测试覆盖冲突改名、父目录消失、目录整棵恢复、孤儿块回收。细则见 `docs/m3-trash-gc.md`；**M4 已交付**（共享/组库与权限模型）：库只有一个 owner，其他人经 `repo_shares`（用户或组）拿 `rw`/`r`；写权限在服务端收口成 `writeAllowed`（Web/api2/手机）与 `canWrite`（同步协议）两处，库改名/删库/共享管理/回收站只归 owner；Web 端补共享对话框与只读 UI（隐藏全部写入口）。Go 测试含未共享→404、只读 7 条写路由全 403、升级 rw、撤销、组加人/移人，e2e 39 项、移动端 28 项、客户端 11 项仍全绿。细则见 `docs/m4-sharing.md`；下一站待定（S3 存储后端 / 自研客户端）。
 
 ---
 
@@ -128,8 +128,9 @@ watcher(fsnotify + 轮询兜底) → 变更队列(持久化) → 本地索引(SQ
 
 ## 6. 权限与共享
 
-- 主体：用户 / 组 / 组织(部门) / 外部协作。
-- 库级权限：`rw / ro / admin`；目录级权限放 M5（seahub 的实现也很重）。
+- 主体：用户 / 组。（组织(部门)、外部协作未做）
+- 库级权限：**已实现 `rw` / `r` 两级**（owner 之外没有 admin 级；官方客户端 `download-info` 只认这两级，再细的级别客户端表达不出来）。
+- 目录级权限、审计日志：未做，放后续（seahub 的实现也很重）。
 - 分享链接：下载链接、上传链接、密码、有效期、次数限制、审计。
 - 审计日志：登录、上传下载、分享、删除，落表 + 结构化日志双写。
 

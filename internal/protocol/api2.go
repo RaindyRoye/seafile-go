@@ -118,6 +118,23 @@ func (s *Server) handleAccountInfo(w http.ResponseWriter, r *http.Request, u *db
 	})
 }
 
+// repoPerm is the effective right for the caller that loaded this library (the
+// data layer fills Perm on every RepoByID). The official clients only know rw
+// and r; anything else is reported as read-only.
+func repoPerm(repo *db.Repo) string {
+	if repo.Perm == db.PermRO {
+		return db.PermRO
+	}
+	return db.PermRW
+}
+
+func repoShareType(repo *db.Repo) string {
+	if repo.ShareType == "" {
+		return "personal"
+	}
+	return repo.ShareType
+}
+
 func (s *Server) repoJSON(repo *db.Repo) map[string]any {
 	return map[string]any{
 		"id":                     repo.ID,
@@ -128,7 +145,7 @@ func (s *Server) repoJSON(repo *db.Repo) map[string]any {
 		"mtime":                  repo.MTime,
 		"last_modified":          time.Unix(repo.MTime, 0).UTC().Format("2006-01-02T15:04:05Z"),
 		"owner":                  repo.Owner,
-		"permission":             "rw",
+		"permission":             repoPerm(repo),
 		"encrypted":              repo.Encrypted,
 		"enc_version":            0,
 		"magic":                  "",
@@ -138,7 +155,7 @@ func (s *Server) repoJSON(repo *db.Repo) map[string]any {
 		"type":                   "repo",
 		"head_commit_id":         repo.Head,
 		"file_count":             repo.Files,
-		"share_type":             "personal",
+		"share_type":             repoShareType(repo),
 		"modifier_email":         "",
 		"modifier_name":          "",
 		"modifier_contact_email": "",
@@ -287,7 +304,7 @@ func (s *Server) handleRepoDownloadInfo(w http.ResponseWriter, r *http.Request, 
 		"random_key":          "",
 		"repo_version":        1,
 		"head_commit_id":      repo.Head,
-		"permission":          "rw",
+		"permission":          repoPerm(repo),
 		"email":               u.Email,
 		"token":               token,
 		"pwd_hash":            "",

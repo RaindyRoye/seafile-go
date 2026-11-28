@@ -95,6 +95,12 @@ func (s *Server) handleTrashList(w http.ResponseWriter, r *http.Request, u *db.U
 		fail(w, http.StatusNotFound, "library not found")
 		return
 	}
+	// the recycle bin of a shared library is the owner's business: a read-only
+	// member must not learn which files were deleted
+	if repo.Owner != u.ID && !u.IsAdmin {
+		fail(w, http.StatusForbidden, "only the owner can see this library's recycle bin")
+		return
+	}
 	items, err := s.Meta.ListTrash(repo.ID)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "could not read the recycle bin")
@@ -128,6 +134,9 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request, u *d
 	repo, err := s.Meta.RepoByID(r.PathValue("id"), u.ID, u.IsAdmin)
 	if err != nil {
 		fail(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if !writeAllowed(w, repo, u) {
 		return
 	}
 	var req struct {
@@ -229,6 +238,9 @@ func (s *Server) handleTrashDelete(w http.ResponseWriter, r *http.Request, u *db
 	repo, err := s.Meta.RepoByID(r.PathValue("id"), u.ID, u.IsAdmin)
 	if err != nil {
 		fail(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if !writeAllowed(w, repo, u) {
 		return
 	}
 	id := r.PathValue("trashID")

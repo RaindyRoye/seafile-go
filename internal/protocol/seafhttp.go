@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"seafile-go/internal/core"
+	"seafile-go/internal/db"
 	"seafile-go/internal/store"
 )
 
@@ -123,8 +124,13 @@ func (s *Server) getCommit(w http.ResponseWriter, r *http.Request, repoID, commi
 }
 
 func (s *Server) putCommit(w http.ResponseWriter, r *http.Request, repoID, commitID string) {
-	if _, _, ok := s.repoUser(r, repoID); !ok {
+	u, repo, ok := s.repoUser(r, repoID)
+	if !ok {
 		fail(w, http.StatusForbidden, "invalid token")
+		return
+	}
+	if !s.canWrite(repo, u) {
+		denyReadOnly(w)
 		return
 	}
 	if !isObjectID(commitID) {
@@ -162,6 +168,10 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request, repoID str
 	u, repo, ok := s.repoUser(r, repoID)
 	if !ok {
 		fail(w, http.StatusForbidden, "invalid token")
+		return
+	}
+	if !s.canWrite(repo, u) {
+		denyReadOnly(w)
 		return
 	}
 	newHead := r.URL.Query().Get("head")
@@ -250,8 +260,13 @@ func (s *Server) checkObjects(w http.ResponseWriter, r *http.Request, repoID str
 // recvFS receives a stream of records: 40-byte object id, uint32 big-endian
 // length, then the zlib-compressed object. This is the client's upload path.
 func (s *Server) recvFS(w http.ResponseWriter, r *http.Request, repoID string) {
-	if _, _, ok := s.repoUser(r, repoID); !ok {
+	u, repo, ok := s.repoUser(r, repoID)
+	if !ok {
 		fail(w, http.StatusForbidden, "invalid token")
+		return
+	}
+	if !s.canWrite(repo, u) {
+		denyReadOnly(w)
 		return
 	}
 	body, err := io.ReadAll(r.Body)
@@ -372,8 +387,13 @@ func (s *Server) getBlock(w http.ResponseWriter, r *http.Request, repoID, blockI
 
 // putBlock stores one block. The id is the SHA1 of the bytes, so we verify it.
 func (s *Server) putBlock(w http.ResponseWriter, r *http.Request, repoID, blockID string) {
-	if _, _, ok := s.repoUser(r, repoID); !ok {
+	u, repo, ok := s.repoUser(r, repoID)
+	if !ok {
 		fail(w, http.StatusForbidden, "invalid token")
+		return
+	}
+	if !s.canWrite(repo, u) {
+		denyReadOnly(w)
 		return
 	}
 	if !isObjectID(blockID) {
@@ -408,12 +428,26 @@ func (s *Server) quotaCheck(w http.ResponseWriter, r *http.Request, repoID strin
 	writeJSON(w, http.StatusOK, map[string]any{"quota": 0, "usage": repo.Size})
 }
 
+// canWrite mirrors the web layer's single gate: owner and admins always pass,
+// a share only when it is read-write.
+func (s *Server) canWrite(repo *db.Repo, u *db.User) bool {
+	return u.IsAdmin || repo.Owner == u.ID || repo.Perm == db.PermRW
+}
+
+// denyReadOnly answers 403 for a sync write attempted on a read-only share.
+// The desktop client shows "permission denied" and stops retrying, which is the
+// behaviour we want; silently accepting the upload would fork the library.
+func denyReadOnly(w http.ResponseWriter) {
+	fail(w, http.StatusForbidden, "permission denied: read-only library")
+}
+
 func (s *Server) permissionCheck(w http.ResponseWriter, r *http.Request, repoID string) {
-	if _, _, ok := s.repoUser(r, repoID); !ok {
+	_, repo, ok := s.repoUser(r, repoID)
+	if !ok {
 		fail(w, http.StatusForbidden, "invalid token")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"permission": "rw"})
+	writeJSON(w, http.StatusOK, map[string]string{"permission": repoPerm(repo)})
 }
 
 // getJWTToken mints the short-lived JWT the client uses to talk to the

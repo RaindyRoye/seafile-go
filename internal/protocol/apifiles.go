@@ -255,6 +255,10 @@ func (s *Server) handleDirOperate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.canWrite(repo, u) {
+		fail(w, http.StatusForbidden, "this library is read-only for you")
+		return
+	}
 	p := r.URL.Query().Get("p")
 	op := r.FormValue("operation")
 	if op == "" {
@@ -391,6 +395,10 @@ func (s *Server) handleFileOperate(w http.ResponseWriter, r *http.Request) {
 	}
 	u, repo, ok := s.repoUser(r, r.PathValue("repo"))
 	if !ok {
+		return
+	}
+	if !s.canWrite(repo, u) {
+		fail(w, http.StatusForbidden, "this library is read-only for you")
 		return
 	}
 	p := r.URL.Query().Get("p")
@@ -534,6 +542,10 @@ func (s *Server) handleFileOpsDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.canWrite(repo, u) {
+		fail(w, http.StatusForbidden, "this library is read-only for you")
+		return
+	}
 	dir := r.URL.Query().Get("p")
 	raw := r.FormValue("file_names")
 	if raw == "" {
@@ -589,6 +601,10 @@ func (s *Server) handleLink(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u, repo, ok := s.repoUser(r, r.PathValue("repo"))
 		if !ok {
+			return
+		}
+		if !s.canWrite(repo, u) {
+			fail(w, http.StatusForbidden, "this library is read-only for you")
 			return
 		}
 		p := r.URL.Query().Get("p")

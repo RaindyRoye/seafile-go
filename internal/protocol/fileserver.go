@@ -203,6 +203,10 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "unknown user")
 		return
 	}
+	if !s.canWrite(repo, u) {
+		fail(w, http.StatusForbidden, "this library is read-only for you")
+		return
+	}
 
 	mr, err := r.MultipartReader()
 	if err != nil {

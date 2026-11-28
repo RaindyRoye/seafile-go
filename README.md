@@ -4,7 +4,8 @@
 M1 完成**Web 端**（账号、库管理、目录/文件 CRUD、流式切块上传与 Range 下载、版本历史与恢复、内嵌前端）；
 M2 完成**官方客户端兼容**（`/api2` 认证链 + `/seafhttp` 二进制同步协议，官方 seaf-daemon 8.0.5 实测双向同步）；
 M2.5 完成**移动端文件访问层**（App 用的 per-file REST + `/seafhttp/files` 上传下载，按开源 iOS 客户端源码逐条对齐）；
-M3 完成**回收站与 GC**（删除只摘指针、按保留期清理、`gc` 回收不可达对象）。
+M3 完成**回收站与 GC**（删除只摘指针、按保留期清理、`gc` 回收不可达对象）；
+M4 完成**共享与组库**（按用户/按组共享、`rw`/`r` 两级权限、服务端与同步协议双层只读拦截）。
 
 ## 当前状态
 
@@ -15,6 +16,7 @@ M3 完成**回收站与 GC**（删除只摘指针、按保留期清理、`gc` �
 | M2 官方客户端同步协议 | ✅ 完成（真机联调通过） |
 | M2.5 移动端 REST 文件访问 | ✅ 完成（回放验证，真机未点按） |
 | M3 回收站 + GC | ✅ 完成 |
+| M4 共享 / 组库 | ✅ 完成 |
 
 ## 快速验证
 
@@ -127,12 +129,18 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh
 | GET | `/repos/{id}/file?path=&commit=` | 下载，支持单段 Range（含 suffix、416） |
 | GET | `/repos/{id}/commits?limit=` | 提交列表 |
 | GET | `/repos/{id}/history?path=` | 单文件版本历史 |
+| GET/POST | `/repos/{id}/shares` | 列共享 / 授权（`share_type`、`target`、`permission`） |
+| GET/POST | `/groups` | 列组 / 建组 |
+| GET | `/groups/{gid}` | 组成员明细 |
+| POST/DELETE | `/groups/{gid}/members[/{uid}]` | 加人（`email`）/ 移除 |
+| GET | `/users?email=` | 精确匹配邮箱（用于授权） |
 | POST | `/repos/{id}/restore` | 恢复到某个历史版本（生成新 commit） |
 
 设计要点：
 
 - 每个库一把互斥锁串行化写；读取无锁（对象不可变）。
 - 恢复历史不重写 commit 链，而是产生新 commit，历史永不失真。
+- 权限只到**整个库**，且只有 `rw` / `r` 两级——官方客户端在 `download-info` 里也只认这两级。
 - `POST /files` 的批量上传先在内存里 staging 每一棵子树，末尾只写一个 commit（下载/历史才不会被碎片提交淹没）。
 - 所有写路径先 `Sync()` 再落 commit，保证 commit 不会指向未落盘的块。
 
@@ -158,13 +166,24 @@ App 不用同步协议，走的是 per-file REST + 文件服务器直传直下�
 `SEAFILE_TRASH_DAYS`（默认 30）控制保留期，服务每 6 小时清一次过期行；真正的空间回收交给
 `seafile-server gc`（默认跳过 24 小时内写入的对象）。细节与算法见 `docs/m3-trash-gc.md`。
 
+## 共享与组
+
+一个库只有一个 owner，其他人靠 `repo_shares` 拿到 `rw` 或 `r`；组共享靠 `group_members` 生效。
+所有写路径在服务端收口成两个函数（Web/api2 用 `writeAllowed`，同步协议用 `canWrite`），
+只读用户拿到 403 而不是让客户端自己判断。库改名/删库、共享管理、回收站都只归 owner。
+细节、两处踩过的 bug 和未做项见 `docs/m4-sharing.md`。
+
+| 所有者视角的共享对话框 | 只读成员视角 |
+|---|---|
+| ![共享](docs/ui/share.png) | ![只读](docs/ui/readonly.png) |
+
 ## 已知限制
 
 - 对象序列化目前不压缩（原版 v1 对象经 zlib 落盘，读取时按魔数识别）；接官方客户端前需补压缩兼容。
 - 只有 local 存储后端，S3/RustFS 由同一 `Store` 接口扩展。
 - 无 GC、无加密库、无 WebDAV、未验证手机 App。
 - 前端是自研单页，不复用原版 sea-ui；移动端 App 未验证。
-- 加密库未实现，客户端只能同步明文库；权限模型只有 owner，`permission` 恒为 `rw`。
+- 加密库未实现，客户端只能同步明文库；共享只到库级（`rw`/`r`），无按目录授权、无共享通知、无审计。
 - 回收站只支持单条恢复/清空，无配额，无后台自动 GC；块按库隔离，跨库同一文件各存一份。
 - 移动端的分享链接、seadoc/wiki、分片上传（Android 大文件）未实现；缩略图不缩放。
 - 通知服务、seaf-drive 专用接口（`block-map`/`accessible-repos`）未实现。

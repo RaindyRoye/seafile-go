@@ -38,25 +38,30 @@ func (s *Server) apiUser(r *http.Request) (*db.User, bool) {
 // (the per-library token the client receives from download-info) or an API
 // token. The returned user must own the library.
 func (s *Server) repoUser(r *http.Request, repoID string) (*db.User, *db.Repo, bool) {
-	repo, err := s.Meta.RepoByID(repoID, "", true)
+	// the caller is either the repo-token holder (issued by download-info) or
+	// whoever presents a valid api token
+	var u *db.User
+	if token := r.Header.Get("Seafile-Repo-Token"); token != "" {
+		if uid, err := s.Meta.RepoTokenUser(repoID, token); err == nil && uid != "" {
+			u, _ = s.Meta.UserByID(uid)
+		}
+	}
+	if u == nil {
+		if au, ok := s.apiUser(r); ok {
+			u = au
+		}
+	}
+	if u == nil {
+		return nil, nil, false
+	}
+	// RepoByID resolves shares too and fills in the effective permission, so
+	// a read-only member can browse and download while every write route is
+	// still gated by canWrite.
+	repo, err := s.Meta.RepoByID(repoID, u.ID, u.IsAdmin)
 	if err != nil || repo == nil {
 		return nil, nil, false
 	}
-
-	token := r.Header.Get("Seafile-Repo-Token")
-	if token != "" {
-		if uid, err := s.Meta.RepoTokenUser(repoID, token); err == nil && uid != "" {
-			if u, err := s.Meta.UserByID(uid); err == nil && u != nil {
-				return u, repo, true
-			}
-		}
-	}
-	if u, ok := s.apiUser(r); ok {
-		if u.IsAdmin || u.ID == repo.Owner {
-			return u, repo, true
-		}
-	}
-	return nil, nil, false
+	return u, repo, true
 }
 
 // repoToken returns a stable repo token for (repo,user), minting one if needed.

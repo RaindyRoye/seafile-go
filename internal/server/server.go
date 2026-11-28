@@ -89,6 +89,17 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/repos/{id}/history", s.wrap(s.handleFileHistory))
 	mux.HandleFunc("POST /api/v1/repos/{id}/restore", s.wrap(s.handleRestore))
 
+	mux.HandleFunc("GET /api/v1/repos/{id}/shares", s.wrap(s.handleListShares))
+	mux.HandleFunc("POST /api/v1/repos/{id}/shares", s.wrap(s.handleCreateShare))
+	mux.HandleFunc("DELETE /api/v1/repos/{id}/shares", s.wrap(s.handleDeleteShare))
+	mux.HandleFunc("GET /api/v1/users", s.wrap(s.handleUserLookup))
+
+	mux.HandleFunc("GET /api/v1/groups", s.wrap(s.handleListGroups))
+	mux.HandleFunc("POST /api/v1/groups", s.wrap(s.handleCreateGroup))
+	mux.HandleFunc("GET /api/v1/groups/{gid}", s.wrap(s.handleGroupDetail))
+	mux.HandleFunc("POST /api/v1/groups/{gid}/members", s.wrap(s.handleGroupAddMember))
+	mux.HandleFunc("DELETE /api/v1/groups/{gid}/members/{uid}", s.wrap(s.handleGroupRemoveMember))
+
 	mux.HandleFunc("GET /api/v1/repos/{id}/trash", s.wrap(s.handleTrashList))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash/{trashID}", s.wrap(s.handleTrashDelete))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash", s.wrap(s.handleTrashDelete))
@@ -318,6 +329,10 @@ func (s *Server) handleRenameRepo(w http.ResponseWriter, r *http.Request, u *db.
 		fail(w, http.StatusNotFound, "library not found")
 		return
 	}
+	if repo.Owner != u.ID && !u.IsAdmin {
+		fail(w, http.StatusForbidden, "only the owner can do that")
+		return
+	}
 	if repo.Owner != u.ID {
 		fail(w, http.StatusForbidden, "only the owner can rename this library")
 		return
@@ -352,6 +367,10 @@ func (s *Server) handleDeleteRepo(w http.ResponseWriter, r *http.Request, u *db.
 	repo, err := s.Meta.RepoByID(id, u.ID, u.IsAdmin)
 	if err != nil {
 		fail(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if repo.Owner != u.ID && !u.IsAdmin {
+		fail(w, http.StatusForbidden, "only the owner can do that")
 		return
 	}
 	if repo.Owner != u.ID {
@@ -439,6 +458,9 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request, u *db.User)
 		fail(w, http.StatusNotFound, "library not found")
 		return
 	}
+	if !writeAllowed(w, repo, u) {
+		return
+	}
 	var req struct {
 		Path string `json:"path"`
 	}
@@ -487,6 +509,9 @@ func (s *Server) handleDeleteEntry(w http.ResponseWriter, r *http.Request, u *db
 		fail(w, http.StatusNotFound, "library not found")
 		return
 	}
+	if !writeAllowed(w, repo, u) {
+		return
+	}
 	parts := core.SplitPath(r.URL.Query().Get("path"))
 	if len(parts) == 0 {
 		fail(w, http.StatusBadRequest, "cannot delete the library root")
@@ -533,6 +558,9 @@ func (s *Server) handleRenameEntry(w http.ResponseWriter, r *http.Request, u *db
 	repo, err := s.Meta.RepoByID(r.PathValue("id"), u.ID, u.IsAdmin)
 	if err != nil {
 		fail(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if !writeAllowed(w, repo, u) {
 		return
 	}
 	var req struct {
@@ -602,6 +630,9 @@ func (s *Server) handleUploadRaw(w http.ResponseWriter, r *http.Request, u *db.U
 		fail(w, http.StatusNotFound, "library not found")
 		return
 	}
+	if !writeAllowed(w, repo, u) {
+		return
+	}
 	name := r.URL.Query().Get("name")
 	if name == "" || strings.ContainsAny(name, "/\\") {
 		fail(w, http.StatusBadRequest, "name must be a plain file name")
@@ -624,6 +655,9 @@ func (s *Server) handleUploadMultipart(w http.ResponseWriter, r *http.Request, u
 	repo, err := s.Meta.RepoByID(r.PathValue("id"), u.ID, u.IsAdmin)
 	if err != nil {
 		fail(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if !writeAllowed(w, repo, u) {
 		return
 	}
 	dirParts := core.SplitPath(r.URL.Query().Get("path"))
@@ -959,6 +993,9 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, u *db.Use
 	repo, err := s.Meta.RepoByID(r.PathValue("id"), u.ID, u.IsAdmin)
 	if err != nil {
 		fail(w, http.StatusNotFound, "library not found")
+		return
+	}
+	if !writeAllowed(w, repo, u) {
 		return
 	}
 	var req struct {

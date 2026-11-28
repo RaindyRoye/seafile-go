@@ -72,6 +72,29 @@ CREATE TABLE IF NOT EXISTS trash (
   deleted_by TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_trash_repo ON trash(repo_id, deleted_at DESC);
+CREATE TABLE IF NOT EXISTS groups (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  creator    TEXT NOT NULL,
+  ctime      INTEGER NOT NULL,
+  mtime      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_groups_creator ON groups(creator);
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id   TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  ctime      INTEGER NOT NULL,
+  PRIMARY KEY (group_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS repo_shares (
+  repo_id    TEXT NOT NULL,
+  share_type TEXT NOT NULL,          -- 'user' or 'group'
+  target_id  TEXT NOT NULL,          -- user id or group id
+  permission TEXT NOT NULL,          -- 'rw' or 'r'
+  ctime      INTEGER NOT NULL,
+  PRIMARY KEY (repo_id, share_type, target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_repo_shares_target ON repo_shares(share_type, target_id);
 `
 
 // TrashItem is one entry in a library's recycle bin. It records the object id
@@ -210,6 +233,11 @@ type Repo struct {
 	Size      int64  `json:"size"`
 	Files     int64  `json:"files"`
 	Encrypted bool   `json:"encrypted"`
+
+	// filled in for listings: the caller's rights on this library. The owner
+	// and admins always see "rw"; a share can downgrade the viewer to "r".
+	Perm      string `json:"permission"`
+	ShareType string `json:"share_type,omitempty"` // "personal" | "s-group" | "s-user"
 }
 
 // CreateRepo inserts a library.
@@ -221,25 +249,56 @@ func (s *Store) CreateRepo(r *Repo) error {
 }
 
 // RepoByID returns a library the user may read.
+// RepoByID returns a library the caller can actually reach: their own, one
+// shared with them, or any library for an admin. Callers that mutate must ask
+// RepoPerm before writing; a shared read-only library is still returned here so
+// that browsing and downloading work.
 func (s *Store) RepoByID(id, userID string, isAdmin bool) (*Repo, error) {
-	var row *sql.Row
-	if isAdmin {
-		row = s.db.QueryRow(`SELECT id,owner,name,desc,head,ctime,mtime,size,files,encrypted FROM repos WHERE id=?`, id)
-	} else {
-		row = s.db.QueryRow(`SELECT id,owner,name,desc,head,ctime,mtime,size,files,encrypted FROM repos WHERE id=? AND owner=?`, id, userID)
+	row := s.db.QueryRow(`SELECT id,owner,name,desc,head,ctime,mtime,size,files,encrypted FROM repos WHERE id=?`, id)
+	r, err := scanRepo(row)
+	if err != nil {
+		return nil, err
 	}
-	return scanRepo(row)
+	perm, err := s.RepoPerm(id, userID, isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if perm == "" {
+		return nil, ErrNoRepo
+	}
+	r.Perm = perm
+	switch {
+	case r.Owner == userID:
+		r.ShareType = "personal"
+	case perm != "":
+		r.ShareType = "shared"
+	}
+	return r, nil
 }
 
 // ListRepos returns all libraries visible to the user.
+// ListRepos returns every library the caller can reach: owned ones plus those
+// shared to them directly or through a group. Perm carries the effective right.
 func (s *Store) ListRepos(userID string, isAdmin bool) ([]*Repo, error) {
+	const cols = `id,owner,name,desc,head,ctime,mtime,size,files,encrypted`
 	var rows *sql.Rows
 	var err error
-	const cols = `id,owner,name,desc,head,ctime,mtime,size,files,encrypted`
 	if isAdmin {
 		rows, err = s.db.Query(`SELECT ` + cols + ` FROM repos ORDER BY mtime DESC`)
 	} else {
-		rows, err = s.db.Query(`SELECT `+cols+` FROM repos WHERE owner=? ORDER BY mtime DESC`, userID)
+		// one query, so a library shared twice cannot appear twice; the CASE
+		// keeps the strongest grant
+		rows, err = s.db.Query(`SELECT `+cols+`,
+			CASE WHEN owner = ? THEN 'rw'
+			     ELSE COALESCE((SELECT CASE MAX(CASE s.permission WHEN 'rw' THEN 3 ELSE 1 END)
+			             WHEN 3 THEN 'rw' WHEN 1 THEN 'r' END
+			         FROM repo_shares s
+			         WHERE s.repo_id = repos.id AND (
+			             (s.share_type='user' AND s.target_id = ?) OR
+			             (s.share_type='group' AND s.target_id IN
+			                 (SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))), '')
+			END AS perm
+			FROM repos ORDER BY mtime DESC`, userID, userID, userID)
 	}
 	if err != nil {
 		return nil, err
@@ -249,8 +308,25 @@ func (s *Store) ListRepos(userID string, isAdmin bool) ([]*Repo, error) {
 	for rows.Next() {
 		r := &Repo{}
 		var enc int
-		if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc); err != nil {
-			return nil, err
+		if isAdmin {
+			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc); err != nil {
+				return nil, err
+			}
+			r.Perm, r.ShareType = "rw", "personal"
+		} else {
+			var perm string
+			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc, &perm); err != nil {
+				return nil, err
+			}
+			if perm == "" {
+				continue
+			}
+			r.Perm = perm
+			if r.Owner == userID {
+				r.ShareType = "personal"
+			} else {
+				r.ShareType = "shared"
+			}
 		}
 		r.Encrypted = enc != 0
 		out = append(out, r)

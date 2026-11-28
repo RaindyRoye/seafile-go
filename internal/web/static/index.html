@@ -54,6 +54,8 @@ input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--a
 .repo .meta{min-width:0;flex:1}
 .repo .meta div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .repo .meta span{color:var(--muted);font-size:11px}
+.repo .ro{font-size:10px;color:var(--danger);border:1px solid currentColor;border-radius:4px;padding:0 4px;
+  vertical-align:1px;font-weight:400}
 #sideFoot{padding:10px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
 #sideFoot .who{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -78,6 +80,15 @@ td.name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 td.num{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;width:100px}
 .trashHead{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;
   border-bottom:1px solid var(--line);color:var(--muted);font-size:12px;background:var(--panel)}
+.shareList{max-height:240px;overflow:auto;margin-bottom:14px}
+.shareRow{display:grid;grid-template-columns:1fr 110px 70px;gap:8px;align-items:center;padding:8px 0;
+  border-bottom:1px solid var(--line)}
+.shareRow .who{min-width:0}
+.shareRow .who small{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+.shareForm{display:grid;grid-template-columns:130px 1fr 100px 80px;gap:8px;align-items:center}
+.shareForm select,.shareRow select{padding:7px 9px;border:1px solid var(--line);border-radius:6px;
+  background:var(--panel);color:var(--text);font:inherit}
+.shareHint{color:var(--muted);font-size:12px;margin-top:12px}
 td.act{width:190px;text-align:right;white-space:nowrap;opacity:0;transition:opacity .12s}
 tbody tr:hover td.act{opacity:1}
 /* in the recycle bin the actions are the point of the page: keep them visible */
@@ -158,6 +169,7 @@ tbody tr:hover td.act{opacity:1}
     <div id="bar">
       <div id="crumb"></div>
       <button class="ghost" id="btnRefresh" title="刷新">刷新</button>
+      <button class="ghost" id="btnShare">共享</button>
       <button class="ghost" id="btnTrash">回收站</button>
       <button class="ghost" id="btnNewFolder">新建文件夹</button>
       <button class="primary" id="btnUpload">上传文件</button>
@@ -294,7 +306,8 @@ async function loadRepos() {
   box.innerHTML = state.repos.map(x => `
     <div class="repo" data-id="${esc(x.id)}">
       ${ICON_DIR}
-      <div class="meta"><div>${esc(x.name)}</div><span>${fmtSize(x.size)} · ${x.files} 个文件</span></div>
+      <div class="meta"><div>${esc(x.name)}${x.permission === 'r' ? ' <span class="ro">只读</span>' : ''}</div>
+        <span>${fmtSize(x.size)} · ${x.files} 个文件${x.share_type === 'shared' ? ' · 共享给我' : ''}</span></div>
     </div>`).join('') || `<div style="padding:14px;color:var(--muted);font-size:12px">还没有资料库，点右上角 + 新建</div>`;
   box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
   if (!state.repo && state.repos.length) await openRepo(state.repos[0].id);
@@ -390,6 +403,15 @@ async function loadDir() {
     return;
   }
 
+  const canWrite = state.repo.permission !== 'r';
+  const owns = state.repo.share_type !== 'shared';
+  $('#btnShare').style.display = owns ? '' : 'none';
+  $('#btnTrash').style.display = owns ? '' : 'none';
+  if (!canWrite) {
+    $('#bar').querySelectorAll('#btnUpload,#btnNewFolder').forEach(b => b.style.display = 'none');
+  } else {
+    $('#bar').querySelectorAll('#btnUpload,#btnNewFolder').forEach(b => b.style.display = '');
+  }
   const rows = entries.map(e => `
     <tr data-name="${esc(e.name)}" data-type="${e.type}">
       <td class="name">
@@ -402,8 +424,7 @@ async function loadDir() {
       <td class="num">${fmtTime(e.mtime)}</td>
       <td class="act">
         ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
-        <button class="ghost" data-a="rename">重命名</button>
-        <button class="ghost danger" data-a="delete">删除</button>
+        ${canWrite ? '<button class="ghost" data-a="rename">重命名</button><button class="ghost danger" data-a="delete">删除</button>' : ''}
       </td>
     </tr>`).join('');
 
@@ -467,6 +488,15 @@ async function loadTrash() {
       <span>共 ${entries.length} 项，删除后保留 ${data.retention_days} 天</span>
       <button class="ghost danger" id="btnEmptyTrash">清空回收站</button>
     </div>`;
+  const canWrite = state.repo.permission !== 'r';
+  const owns = state.repo.share_type !== 'shared';
+  $('#btnShare').style.display = owns ? '' : 'none';
+  $('#btnTrash').style.display = owns ? '' : 'none';
+  if (!canWrite) {
+    $('#bar').querySelectorAll('#btnUpload,#btnNewFolder').forEach(b => b.style.display = 'none');
+  } else {
+    $('#bar').querySelectorAll('#btnUpload,#btnNewFolder').forEach(b => b.style.display = '');
+  }
   const rows = entries.map(e => `
     <tr data-id="${e.id}">
       <td class="name">
@@ -507,6 +537,87 @@ async function loadTrash() {
     }));
   });
 }
+
+// ---------- sharing ----------
+async function openShareDialog() {
+  if (!state.repo) { toast('先选一个资料库'); return; }
+  if (state.repo.share_type === 'shared') {
+    toast('共享库的权限由所有者管理'); return;
+  }
+  const [sharesRes, groupsRes] = await Promise.all([api(`/repos/${state.repo.id}/shares`),
+    api('/groups').catch(() => ({ groups: [] }))]);
+  const shares = sharesRes.shares || [];
+  const groups = groupsRes.groups || [];
+
+  const rows = shares.length ? shares.map(sh => `
+    <div class="shareRow" data-type="${sh.share_type}" data-target="${esc(sh.target_id)}">
+      <div class="who">${esc(sh.target_name || sh.target_id)}
+        <small>${sh.share_type === 'group' ? '组 · ' + (sh.target_name || '') : esc(sh.target_email || '')}</small></div>
+      <select data-role="perm">
+        <option value="rw"${sh.permission === 'rw' ? ' selected' : ''}>可读写</option>
+        <option value="r"${sh.permission === 'r' ? ' selected' : ''}>只读</option>
+      </select>
+      <button class="ghost danger" data-role="revoke">移除</button>
+    </div>`).join('') : `<div class="shareHint">还没有共享给任何人。</div>`;
+
+  const groupOpts = groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)}（${g.members} 人）</option>`).join('');
+  $('#modalTitle').textContent = '共享「' + state.repo.name + '」';
+  $('#modalBody').innerHTML = `
+    <div class="shareList">${rows}</div>
+    <div class="shareForm">
+      <select id="shareKind">
+        <option value="user">按邮箱共享</option>
+        <option value="group"${groups.length ? '' : ' disabled'}>共享给组</option>
+      </select>
+      <input id="shareTarget" placeholder="对方的登录邮箱">
+      <select id="shareGroup" style="display:none">${groupOpts}</select>
+      <select id="sharePerm">
+        <option value="rw">可读写</option>
+        <option value="r">只读</option>
+      </select>
+      <button class="primary" id="shareAdd">添加</button>
+    </div>
+    <div class="shareHint">只读成员可以浏览、下载、查看历史，但不能上传、改名、删除。</div>`;
+  $('#modal').classList.add('on');
+
+  const kindSel = $('#shareKind');
+  kindSel.addEventListener('change', () => {
+    const isGroup = kindSel.value === 'group';
+    $('#shareTarget').style.display = isGroup ? 'none' : '';
+    $('#shareGroup').style.display = isGroup ? '' : 'none';
+  });
+
+  $('#shareAdd').addEventListener('click', async () => {
+    const kind = kindSel.value;
+    const target = kind === 'group' ? $('#shareGroup').value : $('#shareTarget').value.trim();
+    if (!target) { toast('填一下对方邮箱'); return; }
+    try {
+      await api(`/repos/${state.repo.id}/shares`, { method: 'POST',
+        body: JSON.stringify({ share_type: kind, target, permission: $('#sharePerm').value }) });
+      toast('已共享'); openShareDialog();
+    } catch (err) { toast(err.message); }
+  });
+
+  $('#modalBody').querySelectorAll('.shareRow').forEach(row => {
+    const type = row.dataset.type, target = row.dataset.target;
+    row.querySelector('[data-role="perm"]').addEventListener('change', async (ev) => {
+      try {
+        await api(`/repos/${state.repo.id}/shares`, { method: 'POST',
+          body: JSON.stringify({ share_type: type, target, permission: ev.target.value }) });
+        toast('权限已更新');
+      } catch (err) { toast(err.message); }
+    });
+    row.querySelector('[data-role="revoke"]').addEventListener('click', async () => {
+      try {
+        await api(`/repos/${state.repo.id}/shares?type=${type}&target=${encodeURIComponent(target)}`,
+          { method: 'DELETE' });
+        toast('已移除'); openShareDialog();
+      } catch (err) { toast(err.message); }
+    });
+  });
+}
+
+$('#btnShare').addEventListener('click', () => openShareDialog().catch(e => toast(e.message)));
 
 $('#btnTrash').addEventListener('click', () => {
   if (!state.repo) { toast('先选一个资料库'); return; }
