@@ -28,6 +28,8 @@ func cmdImport(args []string) error {
 	from := fs.String("from", "", "official metadata DSN: mysql://user:pass@tcp(host:3306)/seafile_db or a sqlite file")
 	to := fs.String("db", "", "target metadata: a sqlite path or mysql:// DSN")
 	ccnetPath := fs.String("ccnet", "", "optional path to ccnet.db (accounts)")
+	seahubDSN := fs.String("seahub", "", "optional seahub metadata DSN (group names + membership)")
+	noShares := fs.Bool("no-shares", false, "skip importing user/group shares")
 	tempPw := fs.String("temp-password", "", "set this password on every imported account (otherwise they cannot log in)")
 	includeEnc := fs.Bool("include-encrypted", false, "keep encrypted libraries (their blocks stay client-encrypted)")
 	dryRun := fs.Bool("dry-run", false, "report only, write nothing")
@@ -57,15 +59,28 @@ func cmdImport(args []string) error {
 		defer ccnet.Close()
 	}
 
+	var seahub *sql.DB
+	if *seahubDSN != "" {
+		seahub, err = openMetaDSN(*seahubDSN)
+		if err != nil {
+			return fmt.Errorf("open seahub: %w", err)
+		}
+		defer seahub.Close()
+	}
+
 	res, rows, err := legacy.Import(context.Background(), src, dst, ccnet, legacy.Options{
 		IncludeEncrypted: *includeEnc,
 		TempPassword:     *tempPw,
 		DryRun:           *dryRun,
+		NoSharing:        *noShares,
+		SeahubDB:         seahub,
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("imported %d libraries, skipped %d, created %d accounts\n", res.Repos, res.Skipped, res.CreatedUsers)
+	fmt.Printf("shares: %d user, %d group (%d groups, %d members)\n",
+		res.UserShares, res.GroupShares, res.Groups, res.Members)
 	if len(rows) > 0 {
 		fmt.Printf("%-38s %-10s %-8s %s\n", "repo", "files", "size", "name")
 		for _, r := range rows {

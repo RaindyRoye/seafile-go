@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,5 +252,124 @@ func TestImportDryRunWritesNothing(t *testing.T) {
 	}
 	if _, err := dst.UserByEmail("carol@test"); err == nil {
 		t.Fatal("dry run wrote an account")
+	}
+}
+
+// Sharing must survive the move: a library that arrives without its readers
+// looks like data loss even when every byte is there.
+func TestImportSharing(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.NewLocal(filepath.Join(dir, "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetRelaxed(true)
+
+	repoA := "44444444-4444-4444-4444-444444444444"
+	repoB := "55555555-5555-5555-5555-555555555555"
+	headA, statsA := makeRepo(t, st, repoA)
+	headB, statsB := makeRepo(t, st, repoB)
+
+	src := openSQLite(t, filepath.Join(dir, "seafile.db"), officialFixture+`
+		CREATE TABLE SharedRepo (repo_id TEXT, from_email TEXT, to_email TEXT, permission TEXT);
+		CREATE TABLE RepoGroup (repo_id TEXT, group_id INTEGER, permission TEXT);
+	`)
+	defer src.Close()
+	ins := func(q string, args ...any) {
+		if _, err := src.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []struct {
+		id   string
+		name string
+		head string
+		size int64
+		fn   int64
+	}{{repoA, "共享库", headA, statsA.Bytes, statsA.Files}, {repoB, "组共享库", headB, statsB.Bytes, statsB.Files}} {
+		ins(`INSERT INTO Repo(repo_id) VALUES(?)`, r.id)
+		ins(`INSERT INTO RepoOwner(repo_id, owner_id) VALUES(?,?)`, r.id, "alice@test")
+		ins(`INSERT INTO Branch(name, repo_id, commit_id) VALUES('master', ?, ?)`, r.id, r.head)
+		ins(`INSERT INTO RepoInfo(repo_id,name,update_time,version,is_encrypted,last_modifier) VALUES(?,?,?,?,0,?)`,
+			r.id, r.name, 1700000000, 1, "alice@test")
+		ins(`INSERT INTO RepoSize(repo_id, size, head_id) VALUES(?,?,?)`, r.id, r.size, r.head)
+		ins(`INSERT INTO RepoFileCount(repo_id, file_count) VALUES(?,?)`, r.id, r.fn)
+	}
+
+	ins(`INSERT INTO SharedRepo VALUES(?,?,?,?)`, repoA, "alice@test", "bob@test", "rw")
+	ins(`INSERT INTO SharedRepo VALUES(?,?,?,?)`, repoA, "alice@test", "carol@test", "admin")
+	ins(`INSERT INTO RepoGroup VALUES(?,?,?)`, repoB, 7, "r")
+
+	seahub := openSQLite(t, filepath.Join(dir, "seahub.db"), `
+		CREATE TABLE groups_group (id INTEGER PRIMARY KEY, name TEXT, creator TEXT);
+		CREATE TABLE groups_groupmembership (group_id INTEGER, username TEXT);
+		INSERT INTO groups_group VALUES(7, '结构组', 'alice@test');
+		INSERT INTO groups_groupmembership VALUES(7, 'bob@test');
+	`)
+	defer seahub.Close()
+
+	dst, err := db.Open(filepath.Join(dir, "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+
+	res, _, err := Import(context.Background(), src, dst, nil, Options{SeahubDB: seahub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Repos != 2 || res.UserShares != 2 || res.GroupShares != 1 {
+		t.Fatalf("share import counts wrong: %+v", res)
+	}
+	if res.Groups != 1 || res.Members != 1 {
+		t.Fatalf("group import counts wrong: %+v", res)
+	}
+
+	bob, err := dst.UserByEmail("bob@test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// direct rw share gets bob write on repoA
+	if perm, _ := dst.RepoPerm(repoA, bob.ID, false); perm != db.PermRW {
+		t.Fatalf("direct share not effective: %q", perm)
+	}
+	// "admin" must fold to rw, with a warning
+	carol, err := dst.UserByEmail("carol@test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm, _ := dst.RepoPerm(repoA, carol.ID, false); perm != db.PermRW {
+		t.Fatalf("admin share should map to rw: %q", perm)
+	}
+	var sawAdminWarning bool
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "admin") {
+			sawAdminWarning = true
+		}
+	}
+	if !sawAdminWarning {
+		t.Fatalf("admin downgrade should be reported: %v", res.Warnings)
+	}
+
+	// group share gives bob read-only on repoB, through the imported group
+	gid := groupIDFor(7)
+	g, err := dst.GroupByID(gid)
+	if err != nil {
+		t.Fatalf("group not imported: %v", err)
+	}
+	if g.Name != "结构组" {
+		t.Fatalf("group name not carried over: %q", g.Name)
+	}
+	if ok, _ := dst.IsGroupMember(gid, bob.ID); !ok {
+		t.Fatal("membership not imported")
+	}
+	if perm, _ := dst.RepoPerm(repoB, bob.ID, false); perm != db.PermRO {
+		t.Fatalf("group share should be read-only: %q", perm)
+	}
+
+	// shares on a skipped library must not appear
+	if _, err := dst.RepoPerm("99999999-9999-9999-9999-999999999999", bob.ID, false); err == nil {
+		t.Fatal("permission resolved for a library that does not exist")
 	}
 }

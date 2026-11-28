@@ -37,6 +37,11 @@ type Options struct {
 	TempPassword string
 	// DryRun reports what would happen without writing anything.
 	DryRun bool
+	// NoSharing skips the SharedRepo / RepoGroup import.
+	NoSharing bool
+	// SeahubDB is the optional seahub database, used for group names and
+	// membership. Sharing itself lives in the seafile database.
+	SeahubDB *sql.DB
 }
 
 // Result summarises one run.
@@ -45,6 +50,10 @@ type Result struct {
 	Skipped        int
 	CreatedUsers   int
 	EncryptedRepos int
+	UserShares     int
+	GroupShares    int
+	Groups         int
+	Members        int
 	Warnings       []string
 }
 
@@ -123,6 +132,18 @@ func Import(ctx context.Context, src *sql.DB, dest *db.Store, ccnet *sql.DB, opt
 		res.Repos++
 		rows = append(rows, RepoRow{ID: rid, Name: row.Name, Owner: row.OwnerEmail,
 			Head: row.Head, Size: row.Size, Files: row.Files})
+	}
+
+	if !opts.NoSharing {
+		sh, err := ImportSharing(ctx, src, opts.SeahubDB, dest, opts)
+		if err != nil {
+			return res, rows, fmt.Errorf("import sharing: %w", err)
+		}
+		res.UserShares = sh.UserShares
+		res.GroupShares = sh.GroupShares
+		res.Groups = sh.Groups
+		res.Members = sh.Members
+		res.Warnings = append(res.Warnings, sh.Warnings...)
 	}
 	return res, rows, nil
 }

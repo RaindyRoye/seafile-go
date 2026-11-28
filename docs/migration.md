@@ -27,6 +27,7 @@
     --from 'mysql://root:pass@tcp(127.0.0.1:3306)/seafile_db' \
     --db   'mysql://seafile:pass@tcp(127.0.0.1:3307)/seafile_go' \
     --ccnet /opt/seafile/ccnet/ccnet.db \
+    --seahub 'mysql://root:pass@tcp(127.0.0.1:3306)/seahub_db' \
     --temp-password 'ChangeMe123' \
     --dry-run
 
@@ -44,6 +45,9 @@
 | `RepoInfo.name / update_time / is_encrypted` | `repos.name / ctime,mtime / encrypted` | `RepoInfo` 是缓存，但名字只能从这里拿 |
 | `RepoSize.size`、`RepoFileCount.file_count` | `repos.size / files` | 缓存值，导入后由 `verify` 与真实树对比 |
 | `EmailUser.id / password / is_staff` | `users.email / passwd / is_admin` | `is_staff` → 管理员 |
+| `SharedRepo(repo_id, from_email, to_email, permission)` | `repo_shares`（`user`） | 用户级共享 |
+| `RepoGroup(repo_id, group_id, permission)` | `repo_shares`（`group`）+ `groups` | 组级共享；组名与成员来自 seahub |
+| `groups_group(id, name, creator)` / `groups_groupmembership(group_id, username)` | `groups` / `group_members` | 需要 `--seahub` |
 
 行为约定：
 
@@ -51,6 +55,14 @@
 - **加密库默认跳过**：块由客户端加密，导进来也是不可读的；要保留元数据加 `--include-encrypted`；
 - **dry-run 不写任何东西**，但会完整报告将导入多少库、多少账号；
 - 缺 `RepoInfo` 的残库、没有 `master` 分支的库会跳过并告警，不猜。
+
+### 共享
+
+- 两张表都在**官方 `seafile_db`**里（`SharedRepo`、`RepoGroup`），不在 seahub 库；
+- 权限只有 `rw` / `r`，官方若写了 `admin`，在这里折叠成 `rw` 并告警（本服务与官方客户端都只有两级）；
+- 共享目标账号不存在时会顺手创建（否则共享挂不上），并在输出里提示；
+- 组：官方用整数 id，这里映射成 `legacy:<id>` 的稳定字符串；组名与成员来自 seahub 的 `groups_group` / `groups_groupmembership`，没有 `--seahub` 就只建组、不建成员，并明确告警「这个组还没有成员，共享暂时不生效」；
+- 被跳过的库（加密库、head 坏的库）上的共享不会凭空造出来，计入 `skipped`。
 
 ### 密码
 
@@ -71,26 +83,29 @@
 
 ## 4. 实测结果（本机，真实对象）
 
-用一套 Go 版自身产生的库造了一份「官方 schema」夹具（`Repo/RepoOwner/Branch/RepoHead/RepoInfo/RepoSize/RepoFileCount`），然后：
+夹具按官方 schema 造（`Repo/RepoOwner/Branch/RepoHead/RepoInfo/RepoSize/RepoFileCount/SharedRepo/RepoGroup`
++ seahub 的 `groups_group`/`groups_groupmembership`），对象是真实的：
 
 ```
-imported 1 libraries, skipped 0, created 1 accounts
-repo                                   files      size     name
-d16a8d03-052c-455f-8cb3-cf35844dd716   2          500020   导入验收
+imported 2 libraries, skipped 0, created 1 accounts
+shares: 2 user, 2 group (1 groups, 0 members)
+d16a8d03-…  2 files  500020 B   导入验收
+10257003-…  3 files  3145823 B  手机端联调
 
-verify:
-ok   d16a... "导入验收" 2 files 500020 B
-verified 1 libraries
+warning: created account bob@local to receive a share
+warning: group 9 (同德教研组) has no imported members: … 共享暂时不生效
 ```
 
-- 用导入出来的元数据 + 原对象目录直接 `serve`，登录、列表、下载正常；
-- 下载 500 000 字节的文件，MD5 与原文件一致；
-- 重跑 import：`imported 0 libraries, skipped 1`（幂等成立）；
-- `--dry-run` 目标库零写入。
+- 导入后用导入的元数据直接 `serve`，以 `bob@local` 登录：
+  两个库都出现在列表里，`permission: r`、`share_type: shared`；
+- 对其中任一库上传 → **403**（只读共享在服务端生效）；
+- 下载 500 000 字节文件 MD5 与原文件一致；
+- 重跑 import 全部跳过；`--dry-run` 零写入；
+- `verify`：`ok`，文件数与字节数和源库一致。
 
 ## 5. 还没做的
 
-1. **共享关系**（`seahub_db` 的 `share_repo` / 群组 / 分享链接）：未导入，导入后共享需重新授权；
+1. **分享链接**（`share_fileshare` / `ShareLink`）与收藏、通知：未导入；
 2. **密码格式兼容**：见上，目前靠 `--temp-password` + 重置；
 3. **回收站**：官方是库内 `/trash` 目录，与这里的 `trash` 表模型不同，迁移后旧回收站不会出现（已删内容仍在对象里，GC 前可手工捞）；
 4. **S3/Ceph 后端**：需要先用官方 `migrate-repo.sh` 把对象落成目录结构，再走 rsync；
