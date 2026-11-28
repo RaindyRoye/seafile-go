@@ -59,7 +59,11 @@ discovery 结果缓存 10 分钟，失败时退回 `/browser/dist/cool.html`。
   --seadoc-key "$SEADOC_PRIVATE_KEY"
 ```
 
-- `--wopi-url` / `WOPI_SERVER_URL`：编辑器基址，只用于 discovery 和 iframe。
+- `--wopi-url` / `WOPI_SERVER_URL`：编辑器基址，用于 iframe。
+- `--wopi-discovery-url` / `WOPI_DISCOVERY_URL`：从哪里拉 `/hosting/discovery`，默认等于
+  `--wopi-url`。同机部署时可填 `http://127.0.0.1:9980`，避开公网域名回环。
+- `--public-url` / `SEAFILE_PUBLIC_URL`：强制 `wopi_src` 的 scheme+host，不再取请求头。
+  当浏览器用 `127.0.0.1` 访问、而编辑器在容器里时必须设置。
 - Web UI 的“在线编辑”按钮只在 `--wopi-url` 配置后出现（`/server-info` 的 `wopi` 字段）。
 - `wopi_src` 里的主机名取自请求的 `Host`/`X-Forwarded-*`。**Collabora 容器必须能访问这个地址**，
   所以不能填 `127.0.0.1`，要用容器可达的内网 IP 或域名。
@@ -88,6 +92,39 @@ ONLYOFFICE Docs 6.4+ 支持 WOPI，但需要在 `local.json` 打开
 `services.CoAuthoring.wopi.enable=true`，并把本服务加入允许的 WOPI 主机。
 其 discovery 同样是 `/hosting/discovery`，实现不用改。
 
+## 同机部署时 127.0.0.1 能不能用
+
+关键不是“同一台机器”，而是**编辑器和 seafile-server 是否共享同一个网络命名空间**。
+`wopi_src` 是交给 Collabora 去访问的，浏览器不会访问它。
+
+| Collabora 的部署方式 | `wopi_src` 用 127.0.0.1 | 说明 |
+| --- | --- | --- |
+| 原生包 / systemd，直接跑在宿主机 | 可以 | 和 seafile-server 同网络栈，`http://127.0.0.1:18082` 可达 |
+| Docker `--network host`（Linux） | 可以 | 容器共享宿主网络栈；仍需 `aliasgroup` 放行 |
+| Docker 默认 bridge 网络 | **不行** | 容器里的 `127.0.0.1` 是容器自己，不是宿主机 |
+| docker-compose 两个服务 | **不行** | 用服务名，如 `http://seafile:8082` |
+| Docker Desktop（Mac/Windows） | 不行 | 用 `host.docker.internal`，并加 `--add-host` |
+
+Docker bridge 下正确的组合：
+
+```bash
+# seafile 必须监听 0.0.0.0，不能只监听 127.0.0.1
+./bin/seafile-server serve --addr 0.0.0.0:18082   --wopi-url https://collab.example.com   --wopi-discovery-url http://127.0.0.1:9980   --public-url http://172.17.0.1:18082      # docker0 网关，容器可达
+```
+
+或者给 Collabora 容器加 host 映射，`--public-url http://host.docker.internal:18082`：
+
+```bash
+docker run --add-host host.docker.internal:host-gateway ...
+```
+
+同时 `aliasgroup1` 要写成容器实际访问的那个 origin，例如
+`aliasgroup1: "http://172.17.0.1:18082"`；Collabora 会校验 `wopi_src` 的
+scheme+host+port，不匹配就拒绝加载。
+
+**推荐**：同机部署优先用原生 Collabora 或 `--network host`，`127.0.0.1` 最省事；
+用 bridge 网络时不要图省事写 `127.0.0.1`，那一定会失败。
+
 ## 已验证
 
 - `go test ./internal/protocol/`：CheckFileInfo 字段、GetFile 内容、锁冲突、
@@ -96,6 +133,9 @@ ONLYOFFICE Docs 6.4+ 支持 WOPI，但需要在 `local.json` 打开
 - 实测（mock discovery + 本机服务）：登录 → 建库 → 上传 `demo.docx` →
   `wopi-token` 返回带哈希的 `editor_url` → 用 `wopi_src + access_token` 取
   CheckFileInfo，`Size=15`、`UserCanWrite=true`。
+- 实测 `--wopi-url`（公网编辑器）与 `--wopi-discovery-url http://127.0.0.1:19001`
+  分离：discovery 走本地，`wopi_src` 用 `--public-url http://192.168.1.50:18082`，
+  `editor_url` 同时带正确的公网 `WOPISrc`。
 - **未做**：真实 Collabora/ONLYOFFICE 容器联调（当前 VM 无容器运行时）。协议层
   已按规范覆盖编辑器实际调用的端点，但 discovery/反代/`aliasgroup` 需在部署环境验证。
 

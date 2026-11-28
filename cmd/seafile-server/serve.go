@@ -32,6 +32,8 @@ func cmdServe(args []string) error {
 	seadocKey := fs.String("seadoc-key", os.Getenv("SEADOC_PRIVATE_KEY"), "shared SeaDoc JWT key (enables /api/v2.1/seadoc/*)")
 	seadocURL := fs.String("seadoc-url", os.Getenv("SEADOC_SERVER_URL"), "public /sdoc-server URL handed to the editor page")
 	wopiURL := fs.String("wopi-url", os.Getenv("WOPI_SERVER_URL"), "Collabora/ONLYOFFICE base URL for WOPI editing")
+	wopiDiscoveryURL := fs.String("wopi-discovery-url", os.Getenv("WOPI_DISCOVERY_URL"), "where to fetch /hosting/discovery (defaults to --wopi-url)")
+	publicURL := fs.String("public-url", os.Getenv("SEAFILE_PUBLIC_URL"), "scheme+host used in wopi_src when the editor cannot reach the browser's host")
 	fs.Parse(args)
 	if *dataDir == "" {
 		return errors.New("--data is required")
@@ -83,7 +85,9 @@ func cmdServe(args []string) error {
 	}
 	if *wopiURL != "" {
 		srv.SetWopiURL(*wopiURL)
-		logger.Info("wopi editor enabled", "url", *wopiURL)
+		srv.SetWopiDiscoveryURL(*wopiDiscoveryURL)
+		srv.SetPublicURL(*publicURL)
+		logger.Info("wopi editor enabled", "url", *wopiURL, "discovery", *wopiDiscoveryURL, "public", *publicURL)
 	}
 
 	httpSrv := &http.Server{

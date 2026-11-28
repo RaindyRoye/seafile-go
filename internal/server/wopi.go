@@ -33,6 +33,9 @@ var (
 
 func (s *Server) wopiEditorURL(wopiSrc, token string) string {
 	base := s.wopiURL
+	if s.wopiDiscoveryURL != "" {
+		base = s.wopiDiscoveryURL
+	}
 	if base == "" {
 		return ""
 	}
@@ -147,7 +150,11 @@ func (s *Server) handleWopiToken(w http.ResponseWriter, r *http.Request, u *db.U
 	if v := r.Header.Get("X-Forwarded-Host"); v != "" {
 		host = v
 	}
-	wopiSrc := scheme + "://" + host + "/wopi/files/" + f.UUID
+	origin := scheme + "://" + host
+	if s.publicURL != "" {
+		origin = s.publicURL
+	}
+	wopiSrc := origin + "/wopi/files/" + f.UUID
 	editor := s.wopiEditorURL(wopiSrc, token)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"file_id":      f.UUID,

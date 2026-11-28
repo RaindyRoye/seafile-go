@@ -29,12 +29,14 @@ type Server struct {
 	Log    *slog.Logger
 	Assets http.Handler
 
-	limiter    *auth.Limiter
-	Sync       *protocol.Server
-	seadocKey  []byte
-	seadocURL  string
-	wopiURL    string
-	linkSecret []byte // signs "password entered" cookies for public links
+	limiter          *auth.Limiter
+	Sync             *protocol.Server
+	seadocKey        []byte
+	seadocURL        string
+	wopiURL          string
+	wopiDiscoveryURL string
+	publicURL        string
+	linkSecret       []byte // signs "password entered" cookies for public links
 
 	lockMu sync.Mutex
 	locks  map[string]*sync.Mutex
@@ -69,6 +71,16 @@ func (s *Server) SetSeadocURL(u string) { s.seadocURL = strings.TrimRight(u, "/"
 // SetWopiURL sets the Collabora/ONLYOFFICE base URL used for discovery and the
 // editor iframe.
 func (s *Server) SetWopiURL(u string) { s.wopiURL = strings.TrimRight(u, "/") }
+
+// SetWopiDiscoveryURL overrides where /hosting/discovery is fetched from. Use it
+// when the editor is reachable locally (127.0.0.1) but the URL it hands back to
+// the browser must use a public hostname.
+func (s *Server) SetWopiDiscoveryURL(u string) { s.wopiDiscoveryURL = strings.TrimRight(u, "/") }
+
+// SetPublicURL pins the scheme+host used in wopi_src, instead of trusting the
+// request's Host/X-Forwarded-* headers. Required when the browser talks to the
+// server on 127.0.0.1 but the editor runs in a container that cannot.
+func (s *Server) SetPublicURL(u string) { s.publicURL = strings.TrimRight(u, "/") }
 
 // repoLock serialises mutations of one library.
 func (s *Server) repoLock(repoID string) func() {
