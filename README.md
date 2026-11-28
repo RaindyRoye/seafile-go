@@ -9,6 +9,12 @@ M4 完成**共享与组库**（按用户/按组共享、`rw`/`r` 两级权限、
 M5 完成**迁移接管**（MySQL 后端、官方元数据导入、共享导入、对象幂等搬运、官方账号密码直接可用、逐库校验）；
 M6 完成**加密库与分享链接**（官方加密库导入并在网页端凭密码只读、`/f/<token>`、`/d/<token>` 公开链接、seahub 链接导入）。
 
+## WOPI 在线编辑
+
+`--wopi-url` 指向 Collabora Online / ONLYOFFICE Docs 后，Web UI 对 Office 文件显示
+“在线编辑”，服务端以 WOPI host 身份提供 CheckFileInfo / GetFile / PutFile / 锁。
+详见 [docs/wopi.md](docs/wopi.md)。
+
 ## SeaDoc
 
 Go 版自带 `/api/v2.1/seadoc/*` 桥接，可直接对接官方 `sdoc-server` 镜像：JWT 用同一把 `JWT_PRIVATE_KEY`，文档 UUID 存于 `file_uuid_map`，保存走正常的树提交。启动加 `--seadoc-key` 与 `--seadoc-url`，细节见 `docs/seadoc.md`。

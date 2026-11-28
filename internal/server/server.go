@@ -33,6 +33,7 @@ type Server struct {
 	Sync       *protocol.Server
 	seadocKey  []byte
 	seadocURL  string
+	wopiURL    string
 	linkSecret []byte // signs "password entered" cookies for public links
 
 	lockMu sync.Mutex
@@ -64,6 +65,10 @@ func (s *Server) SetSeadocKey(key string) {
 // SetSeadocURL records where the browser should load the editor (sdoc-server
 // behind its reverse proxy, e.g. https://host/sdoc-server).
 func (s *Server) SetSeadocURL(u string) { s.seadocURL = strings.TrimRight(u, "/") }
+
+// SetWopiURL sets the Collabora/ONLYOFFICE base URL used for discovery and the
+// editor iframe.
+func (s *Server) SetWopiURL(u string) { s.wopiURL = strings.TrimRight(u, "/") }
 
 // repoLock serialises mutations of one library.
 func (s *Server) repoLock(repoID string) func() {
@@ -105,6 +110,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("PUT /api/v1/repos/{id}/file", s.wrap(s.handleUploadRaw))
 	mux.HandleFunc("POST /api/v1/repos/{id}/files", s.wrap(s.handleUploadMultipart))
 	mux.HandleFunc("GET /api/v1/repos/{id}/seadoc-token", s.wrap(s.handleSeadocToken))
+	mux.HandleFunc("GET /api/v1/repos/{id}/wopi-token", s.wrap(s.handleWopiToken))
 	mux.HandleFunc("GET /api/v1/repos/{id}/commits", s.wrap(s.handleCommits))
 	mux.HandleFunc("GET /api/v1/repos/{id}/history", s.wrap(s.handleFileHistory))
 	mux.HandleFunc("POST /api/v1/repos/{id}/restore", s.wrap(s.handleRestore))
@@ -243,6 +249,8 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 		"product":   "seafile-go",
 		"features":  []string{"chunked-upload", "version-history", "webdav-off"},
 		"encrypted": false,
+		"wopi":      s.wopiURL != "",
+		"seadoc":    len(s.seadocKey) != 0,
 	})
 }
 

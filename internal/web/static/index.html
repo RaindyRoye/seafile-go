@@ -200,7 +200,7 @@ tbody tr:hover td.act{opacity:1}
 'use strict';
 
 const $ = (s) => document.querySelector(s);
-const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], repo: null, path: '/', view: 'files' };
+const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], repo: null, path: '/', view: 'files', info: null };
 
 // ---------- helpers ----------
 function toast(msg, ms = 2400) {
@@ -282,6 +282,7 @@ async function boot() {
     if (state.token) {
       if (!state.user) state.user = await api('/me');
       const info = await api('/server-info');
+      state.info = info;
       $('#verLabel').textContent = info.version;
       $('#who').textContent = (state.user.name || state.user.email);
       $('#login').style.display = 'none';
@@ -433,6 +434,7 @@ async function loadDir() {
       <td class="num">${fmtTime(e.mtime)}</td>
       <td class="act">
         ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
+        ${e.type === 'file' && state.info && state.info.wopi && isOfficeName(e.name) ? '<button class="ghost" data-a="edit">在线编辑</button>' : ''}
         ${state.repo.permission !== 'r' ? '<button class="ghost" data-a="share">链接</button>' : ''}
         ${canWrite ? '<button class="ghost" data-a="rename">重命名</button><button class="ghost danger" data-a="delete">删除</button>' : ''}
       </td>
@@ -457,8 +459,21 @@ async function loadDir() {
       if (a === 'rename') renameEntry(name, type);
       if (a === 'delete') deleteEntry(name, type);
       if (a === 'share') shareEntry(name, type);
+      if (a === 'edit') editInWopi(joinPath(state.path, name));
     }));
   });
+}
+
+function isOfficeName(name) {
+  return /\.(doc|docx|dot|dotx|xls|xlsx|xlt|xltx|ppt|pptx|pot|potx|odt|ods|odp|csv|rtf|txt)$/i.test(name);
+}
+
+async function editInWopi(path) {
+  try {
+    const r = await api(`/repos/${state.repo.id}/wopi-token?path=${encodeURIComponent(path)}`);
+    if (!r.editor_url) { alert('编辑器地址未配置'); return; }
+    window.open(r.editor_url, '_blank', 'noopener');
+  } catch (e) { alert('无法打开编辑器: ' + e.message); }
 }
 
 async function shareEntry(name, type) {

@@ -33,7 +33,10 @@ type Server struct {
 
 	lockMu sync.Mutex
 	locks  map[string]*sync.Mutex
-	lockFn func(string) func() // shared with the web layer so writes serialise
+
+	wopiLockMu sync.Mutex
+	wopiLocks  map[string]wopiLock
+	lockFn     func(string) func() // shared with the web layer so writes serialise
 }
 
 // New builds the protocol layer on top of the metadata DB and object store.
@@ -44,7 +47,8 @@ func New(meta *db.Store, obj *store.Local, log *slog.Logger, lockFn func(string)
 		lockFn = nil
 	}
 	s := &Server{Meta: meta, Obj: obj, Log: log, locks: map[string]*sync.Mutex{},
-		Keyring: repoenc.NewKeyring()}
+		wopiLocks: map[string]wopiLock{},
+		Keyring:   repoenc.NewKeyring()}
 	s.lockFn = lockFn
 	return s
 }
@@ -75,6 +79,7 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	s.mountAPI2(mux)
 	s.mountAPIFiles(mux)
 	s.mountSeadoc(mux)
+	s.mountWopi(mux)
 	// the client calls /seafhttp/* in the default deployment; the bare paths
 	// exist for setups where the file server has its own port
 	s.mountSeafhttp(mux, "/seafhttp")
