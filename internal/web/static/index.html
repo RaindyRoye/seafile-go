@@ -148,6 +148,7 @@ tbody tr:hover td.act{opacity:1}
 .gRow .who b{display:block;font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gRow .who small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .gRow .badge{font-size:10px;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;white-space:nowrap}
+.repo .badge{font-size:10px;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 4px;white-space:nowrap}
 .gRow .badge.owner{color:var(--ok)}
 .gRow .acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .gEmpty{padding:22px 16px;color:var(--muted);font-size:12px;text-align:center}
@@ -349,8 +350,8 @@ async function loadRepos(autoOpen = true) {
   box.innerHTML = state.repos.map(x => `
     <div class="repo" data-id="${esc(x.id)}">
       ${ICON_DIR}
-      <div class="meta"><div>${esc(x.name)}${x.encrypted ? ' 🔒' : ''}${x.permission === 'r' ? ' <span class="ro">只读</span>' : ''}${x.lib_need_decrypt ? ' <span class="ro">待解锁</span>' : ''}</div>
-        <span>${fmtSize(x.size)} · ${x.files} 个文件${x.share_type === 'shared' ? ' · 共享给我' : ''}</span></div>
+      <div class="meta"><div>${esc(x.name)}${x.encrypted ? ' 🔒' : ''}${x.permission === 'r' ? ' <span class="ro">只读</span>' : ''}${x.lib_need_decrypt ? ' <span class="ro">待解锁</span>' : ''}${x.share_type === 's-group' ? ' <span class="badge">群组库</span>' : ''}</div>
+        <span>${fmtSize(x.size)} · ${x.files} 个文件${x.share_type === 'shared' ? ' · 共享给我' : ''}${x.share_type === 's-group' ? ' · 群组共享' : ''}</span></div>
     </div>`).join('') || `<div style="padding:14px;color:var(--muted);font-size:12px">还没有资料库，点右上角 + 新建</div>`;
   box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
   if (state.view === 'groups' || state.view === 'group') return;
@@ -466,8 +467,10 @@ async function loadDir() {
     return;
   }
 
-  const canWrite = state.repo.permission !== 'r' && !state.repo.encrypted;
-  const owns = state.repo.share_type !== 'shared';
+  // A locked library is browse-only, but once unlocked it is writable again;
+  // the previous check disabled uploads for every encrypted library forever.
+  const canWrite = state.repo.permission !== 'r' && !state.repo.lib_need_decrypt;
+  const owns = state.repo.share_type !== 'shared' && state.repo.share_type !== 's-group';
   $('#btnShare').style.display = owns ? '' : 'none';
   $('#btnTrash').style.display = owns ? '' : 'none';
   if (!canWrite) {
@@ -499,11 +502,19 @@ async function loadDir() {
 
   $('#list').querySelectorAll('tr[data-name]').forEach(tr => {
     const name = tr.dataset.name, type = tr.dataset.type;
-    // single click navigates: double-click never fires on touch screens
+    // Directories navigate on one click. Files need a short delay so a touch
+    // tap downloads immediately while a desktop double-click still fires once.
+    let fileClickTimer = null;
     tr.addEventListener('click', () => {
-      if (type === 'dir') { state.path = joinPath(state.path, name); loadDir(); }
+      if (type === 'dir') { state.path = joinPath(state.path, name); loadDir(); return; }
+      clearTimeout(fileClickTimer);
+      fileClickTimer = setTimeout(() => downloadFile(joinPath(state.path, name)), 220);
     });
-    tr.addEventListener('dblclick', () => { if (type === 'file') downloadFile(joinPath(state.path, name)); });
+    tr.addEventListener('dblclick', () => {
+      if (type !== 'file') return;
+      clearTimeout(fileClickTimer);
+      downloadFile(joinPath(state.path, name));
+    });
     tr.querySelectorAll('button[data-a]').forEach(b => b.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const a = b.dataset.a;
@@ -583,8 +594,10 @@ async function loadTrash() {
       <span>共 ${entries.length} 项，删除后保留 ${data.retention_days} 天</span>
       <button class="ghost danger" id="btnEmptyTrash">清空回收站</button>
     </div>`;
-  const canWrite = state.repo.permission !== 'r' && !state.repo.encrypted;
-  const owns = state.repo.share_type !== 'shared';
+  // A locked library is browse-only, but once unlocked it is writable again;
+  // the previous check disabled uploads for every encrypted library forever.
+  const canWrite = state.repo.permission !== 'r' && !state.repo.lib_need_decrypt;
+  const owns = state.repo.share_type !== 'shared' && state.repo.share_type !== 's-group';
   $('#btnShare').style.display = owns ? '' : 'none';
   $('#btnTrash').style.display = owns ? '' : 'none';
   if (!canWrite) {

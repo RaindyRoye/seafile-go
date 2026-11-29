@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"seafile-go/internal/repoenc"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,7 +33,20 @@ func (s *Server) mountAPI2(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api2/repos/{repo}/", s.wrapAPI2(s.handleRepoRename))
 	mux.HandleFunc("DELETE /api2/repos/{repo}/", s.wrapAPI2(s.handleRepoDelete))
 	mux.HandleFunc("GET /api2/repos/{repo}/download-info/", s.wrapAPI2(s.handleRepoDownloadInfo))
+	mux.HandleFunc("GET /api2/repos/{repo}/owner/", s.wrapAPI2(s.handleRepoOwner))
 	mux.HandleFunc("GET /api2/repo-tokens/", s.wrapAPI2(s.handleRepoTokens))
+
+	// Modern seahub exposes the same library contract under /api/v2.1. The
+	// desktop 9.x and the web file browser may use either prefix depending on
+	// the build, so both must answer identically.
+	mux.HandleFunc("GET /api/v2.1/repos/", s.wrapAPI2(s.handleReposList))
+	mux.HandleFunc("POST /api/v2.1/repos/", s.wrapAPI2(s.handleRepoCreate))
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/", s.wrapAPI2(s.handleRepoDetail))
+	mux.HandleFunc("POST /api/v2.1/repos/{repo}/", s.wrapAPI2(s.handleRepoRename))
+	mux.HandleFunc("PUT /api/v2.1/repos/{repo}/", s.wrapAPI2(s.handleRepoRename))
+	mux.HandleFunc("DELETE /api/v2.1/repos/{repo}/", s.wrapAPI2(s.handleRepoDelete))
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/download-info/", s.wrapAPI2(s.handleRepoDownloadInfo))
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/owner/", s.wrapAPI2(s.handleRepoOwner))
 	s.mountStars(mux)
 }
 
@@ -148,23 +162,45 @@ func repoShareType(repo *db.Repo) string {
 	return repo.ShareType
 }
 
+func (s *Server) repoOwnerDisplay(repo *db.Repo) (string, string) {
+	if strings.HasSuffix(repo.Owner, "@seafile_group") {
+		if seq, err := strconv.ParseInt(strings.TrimSuffix(repo.Owner, "@seafile_group"), 10, 64); err == nil {
+			if g, err := s.Meta.GroupBySeq(seq); err == nil {
+				return repo.Owner, g.Name
+			}
+		}
+		return repo.Owner, ""
+	}
+	if u, err := s.Meta.UserByID(repo.Owner); err == nil && u != nil {
+		return u.Email, u.Name
+	}
+	return repo.Owner, ""
+}
+
 func (s *Server) repoJSON(repo *db.Repo) map[string]any {
 	p := s.EncParams(repo)
 	salt := ""
 	if p.Version >= 3 {
 		salt = p.Salt
 	}
+	ownerEmail, ownerName := s.repoOwnerDisplay(repo)
 	return map[string]any{
 		"id":                     repo.ID,
 		"repo_id":                repo.ID,
 		"name":                   repo.Name,
+		"repo_name":              repo.Name,
 		"desc":                   repo.Desc,
 		"size":                   repo.Size,
 		"size_formatted":         fmt.Sprintf("%.1f MB", float64(repo.Size)/1048576),
 		"mtime":                  repo.MTime,
 		"last_modified":          time.Unix(repo.MTime, 0).UTC().Format("2006-01-02T15:04:05Z"),
-		"owner":                  repo.Owner,
+		"owner":                  ownerEmail,
+		"owner_email":            ownerEmail,
+		"owner_name":             ownerName,
+		"owner_contact_email":    ownerEmail,
+		"owner_avatar":           "",
 		"permission":             repoPerm(repo),
+		"status":                 "normal",
 		"encrypted":              p.Encrypted,
 		"enc_version":            p.Version,
 		"magic":                  p.Magic,
@@ -397,6 +433,16 @@ func (s *Server) handleRepoDownloadInfo(w http.ResponseWriter, r *http.Request, 
 		"relay_addr":          "",
 		"relay_port":          "",
 	})
+}
+
+func (s *Server) handleRepoOwner(w http.ResponseWriter, r *http.Request, u *db.User) {
+	repo, err := s.Meta.RepoByID(r.PathValue("repo"), u.ID, u.IsAdmin)
+	if err != nil || repo == nil {
+		fail(w, http.StatusNotFound, "Library not found.")
+		return
+	}
+	owner, _ := s.repoOwnerDisplay(repo)
+	writeJSON(w, http.StatusOK, map[string]any{"owner": owner})
 }
 
 func (s *Server) handleRepoTokens(w http.ResponseWriter, r *http.Request, u *db.User) {

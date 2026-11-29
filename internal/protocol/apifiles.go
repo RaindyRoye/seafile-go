@@ -147,13 +147,25 @@ func (s *Server) mountAPIFiles(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api2/repos/{repo}/upload-link/", s.handleLink("upload"))
 	mux.HandleFunc("GET /api2/repos/{repo}/update-link/", s.handleLink("update"))
 	mux.HandleFunc("GET /api2/repos/{repo}/thumbnail/", s.handleThumbnail)
+
+	// /api/v2.1 carries the same file semantics as /api2 for the endpoints the
+	// desktop client and the React file browser still call through that prefix.
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/dir/", s.handleDirList)
+	mux.HandleFunc("POST /api/v2.1/repos/{repo}/dir/", s.handleDirOperate)
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/file/", s.handleFileGet)
+	mux.HandleFunc("POST /api/v2.1/repos/{repo}/file/", s.handleFileOperate)
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/file/detail/", s.handleFileDetail)
+	mux.HandleFunc("POST /api/v2.1/repos/{repo}/fileops/delete/", s.handleFileOpsDelete)
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/upload-link/", s.handleLink("upload"))
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/update-link/", s.handleLink("update"))
+	mux.HandleFunc("GET /api/v2.1/repos/{repo}/thumbnail/", s.handleThumbnail)
 }
 
 // ---- JSON shaping --------------------------------------------------------
 
 // listDirJSON renders one directory the way api v2.1 does: the apps read
 // type/name/id/size/mtime/permission and rebuild their local tree from it.
-func (s *Server) listDirJSON(repoID, rootID, p string) (map[string]any, error) {
+func (s *Server) listDirJSON(repoID, rootID, p, userPerm string) (map[string]any, error) {
 	tree := &core.Tree{St: s.Obj, RepoID: repoID}
 	dirID, err := tree.ResolveDir(rootID, core.SplitPath(p))
 	if err != nil {
@@ -163,13 +175,22 @@ func (s *Server) listDirJSON(repoID, rootID, p string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if userPerm == "" {
+		userPerm = db.PermRW
+	}
+	parentDir := "/" + strings.Trim(p, "/")
+	if parentDir == "/" {
+		parentDir = "/"
+	}
 	entries := make([]map[string]any, 0, len(d.Entries))
 	for _, e := range d.Entries {
 		m := map[string]any{
 			"name":       e.Name,
 			"id":         e.ID,
 			"mtime":      e.Mtime,
-			"permission": "rw",
+			"permission": userPerm,
+			"parent_dir": parentDir,
+			"starred":    false,
 		}
 		if e.IsDir() {
 			m["type"] = "dir"
@@ -181,17 +202,19 @@ func (s *Server) listDirJSON(repoID, rootID, p string) (map[string]any, error) {
 		entries = append(entries, m)
 	}
 	return map[string]any{
-		"dirents":   entries,
-		"repo_id":   repoID,
-		"dir_id":    dirID,
-		"user_perm": "rw",
-		"perm":      "rw",
-		"encrypted": false,
-		"dir_perm":  "rw",
-		"mtime":     dirMtime(d),
-		"type":      "dir",
-		"path":      p,
-		"name":      baseName(p),
+		"dirents":     entries,
+		"dirent_list": entries,
+		"repo_id":     repoID,
+		"dir_id":      dirID,
+		"user_perm":   userPerm,
+		"perm":        userPerm,
+		"encrypted":   false,
+		"dir_perm":    userPerm,
+		"mtime":       dirMtime(d),
+		"type":        "dir",
+		"path":        p,
+		"parent_dir":  parentDir,
+		"name":        baseName(p),
 	}, nil
 }
 
@@ -231,7 +254,7 @@ func (s *Server) handleDirList(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "library head is broken")
 		return
 	}
-	out, err := s.listDirJSON(repo.ID, root, p)
+	out, err := s.listDirJSON(repo.ID, root, p, repoPerm(repo))
 	if err != nil {
 		fail(w, http.StatusNotFound, "directory not found")
 		return
@@ -355,7 +378,7 @@ func (s *Server) handleDirOperate(w http.ResponseWriter, r *http.Request) {
 			parent = pathDir(p)
 		}
 		root, _ = s.rootID(repo.ID, repo.Head)
-		if out, err := s.listDirJSON(repo.ID, root, parent); err == nil {
+		if out, err := s.listDirJSON(repo.ID, root, parent, repoPerm(repo)); err == nil {
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
@@ -518,7 +541,7 @@ func (s *Server) handleFileOperate(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Query().Get("reloaddir") == "true" {
 		if root, err := s.rootID(repo.ID, repo.Head); err == nil {
-			if out, err := s.listDirJSON(repo.ID, root, pathDir(p)); err == nil {
+			if out, err := s.listDirJSON(repo.ID, root, pathDir(p), repoPerm(repo)); err == nil {
 				writeJSON(w, http.StatusOK, out)
 				return
 			}
@@ -619,7 +642,7 @@ func (s *Server) handleFileOpsDelete(w http.ResponseWriter, r *http.Request) {
 	repo.Head = commitID
 
 	if root, err := s.rootID(repo.ID, repo.Head); err == nil {
-		if out, err := s.listDirJSON(repo.ID, root, dir); err == nil {
+		if out, err := s.listDirJSON(repo.ID, root, dir, repoPerm(repo)); err == nil {
 			writeJSON(w, http.StatusOK, out)
 			return
 		}

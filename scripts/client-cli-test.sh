@@ -203,6 +203,7 @@ fi
 echo "== read-only share"
 "$ROOT/bin/seafile-server" useradd --data /tmp/sfdata --email bob@test --password bobpass123 --name bob >/dev/null 2>&1
 BOBTOK=$(curl -s -X POST "$BASE/api2/auth-token/" -d "username=bob@test&password=bobpass123" | jget "d.get('token','')")
+apib() { curl -s -H "Authorization: Token $BOBTOK" "$@"; }
 [ -n "$BOBTOK" ] && ok "read-only account exists" || bad "could not create bob@test"
 api -X POST "$BASE/api/v1/repos/$REPO/shares" -H 'Content-Type: application/json' \
     -d '{"share_type":"user","target":"bob@test","permission":"r"}' >/dev/null
@@ -241,18 +242,30 @@ printf 'bob wrote this\n' > "$WORK/rwlib/from-bob.txt"
 wait_until 30 srv_file_matches "$RWREPO" /from-bob.txt "$WORK/rwlib/from-bob.txt" \
   && ok "client writes into a user rw share (server sees it)" || bad "rw share write did not reach the server"
 
-echo "== group share"
-GRP=$(api -X POST "$BASE/api/v1/groups" -H 'Content-Type: application/json' \
+echo "== official group API (api2 + v2.1)"
+GRP=$(api -X POST "$BASE/api2/groups/" -H 'Content-Type: application/json' \
     -d '{"name":"cli-group-'"$$"'"}')
-GID=$(echo "$GRP" | jget "d['group']['id']")
-[ -n "$GID" ] && [ "$GID" != "None" ] && ok "group created" || bad "group create: $GRP"
-api -X POST "$BASE/api/v1/groups/$GID/members" -H 'Content-Type: application/json' \
-    -d '{"email":"bob@test"}' | grep -q '"ok":true' && ok "bob added to the group" || bad "add member failed"
-GRW=$(api -X POST "$BASE/api/v1/repos" -H 'Content-Type: application/json' \
-    -d '{"name":"cli-grp-rw-'"$$"'"}')
-GRWREPO=$(echo "$GRW" | jget "d['repo']['id']")
-api -X POST "$BASE/api/v1/repos/$GRWREPO/shares" -H 'Content-Type: application/json' \
-    -d '{"share_type":"group","target":"'"$GID"'","permission":"rw"}' >/dev/null
+GID=$(echo "$GRP" | jget "d['id']")
+[ "$GID" != "None" ] && [ -n "$GID" ] && ok "group created through /api2/groups" || bad "group create: $GRP"
+api "$BASE/api2/groups/$GID/" | grep -q '"name":"cli-group-'"$$"'"' \
+  && ok "group detail is addressable by numeric id" || bad "group detail failed"
+api "$BASE/api/v2.1/groups/" | grep -q '"id":'"$GID" \
+  && ok "same group is listed under /api/v2.1/groups" || bad "v2.1 group list missing the group"
+api -X POST "$BASE/api2/groups/$GID/members/" -H 'Content-Type: application/json' \
+    -d '{"email":"bob@test"}' | grep -q '"email":"bob@test"' \
+  && ok "bob joined through the official member endpoint" || bad "official add member failed"
+api "$BASE/api/v2.1/all-groups/" | grep -q '"id":'"$GID" \
+  && ok "all-groups exposes the group" || bad "all-groups missing the group"
+api "$BASE/api/v2.1/shareable-groups/" | grep -q '"id":'"$GID" \
+  && ok "shareable-groups exposes the group" || bad "shareable-groups missing the group"
+
+echo "== group library created through the official endpoint"
+GRW=$(api -X POST "$BASE/api2/groups/$GID/repos/" -H 'Content-Type: application/json' \
+    -d '{"repo_name":"cli-grp-rw-'"$$"'","permission":"rw"}')
+GRWREPO=$(echo "$GRW" | jget "d['repo_id']")
+[ ${#GRWREPO} -eq 36 ] && ok "official group endpoint created a repo" || bad "group repo create: $GRW"
+api "$BASE/api2/groups/$GID/repos/" | grep -q "$GRWREPO" \
+  && ok "group repo list contains it" || bad "group repo list missing it"
 seaf-cli list-remote -c "$CONF2" -u bob@test -T "$TOK2" -s "$BASE" 2>/dev/null | grep -q "$GRWREPO" \
   && ok "group library appears in the client's remote list" || bad "group library not listed"
 mkdir -p "$WORK/grplib"
@@ -262,15 +275,34 @@ printf 'from the group\n' > "$WORK/grplib/grp.txt"
 wait_until 30 srv_file_matches "$GRWREPO" /grp.txt "$WORK/grplib/grp.txt" \
   && ok "client writes into the group rw library" || bad "group rw write did not reach the server"
 
+echo "== group-owned library (no personal owner)"
+GOWN=$(api -X POST "$BASE/api/v2.1/groups/$GID/group-owned-libraries/" -H 'Content-Type: application/json' \
+    -d '{"name":"cli-group-owned-'"$$"'","permission":"rw"}')
+GOWNREPO=$(echo "$GOWN" | jget "d['repo_id']")
+[ ${#GOWNREPO} -eq 36 ] && ok "group-owned library created" || bad "group-owned create: $GOWN"
+[ "$(api "$BASE/api2/repos/$GOWNREPO/" | jget "d['owner']")" = "$GID@seafile_group" ] \
+  && ok "group-owned repo has the group pseudo-owner" || bad "group-owned owner is not the group"
+api "$BASE/api2/repos/" | grep -q "$GOWNREPO" && ok "member sees group-owned repo in /api2/repos" || bad "group-owned missing from repo list"
+seaf-cli list-remote -c "$CONF2" -u bob@test -T "$TOK2" -s "$BASE" 2>/dev/null | grep -q "$GOWNREPO" \
+  && ok "group-owned library appears in the client's remote list" || bad "group-owned not listed"
+mkdir -p "$WORK/grpowned"
+seaf-cli sync -c "$CONF2" -l "$GOWNREPO" -s "$BASE" -u bob@test -p bobpass123 -d "$WORK/grpowned" -T "$TOK2" >/dev/null 2>&1
+wait_until 30 test -d "$WORK/grpowned" && ok "group-owned rw library synced" || bad "group-owned sync failed"
+printf 'owned by the group\n' > "$WORK/grpowned/owned.txt"
+wait_until 30 srv_file_matches "$GOWNREPO" /owned.txt "$WORK/grpowned/owned.txt" \
+  && ok "client writes into the group-owned library" || bad "group-owned write did not reach the server"
+D=$(api "$BASE/api2/repos/$GOWNREPO/dir/?p=/")
+echo "$D" | grep -q '"user_perm":"rw"' && ok "directory reports the member as rw" || bad "dir user_perm: $D"
+
 echo "== group share with read-only permission"
-GRO=$(api -X POST "$BASE/api/v1/repos" -H 'Content-Type: application/json' \
-    -d '{"name":"cli-grp-ro-'"$$"'"}')
-GROREPO=$(echo "$GRO" | jget "d['repo']['id']")
-api -X POST "$BASE/api/v1/repos/$GROREPO/shares" -H 'Content-Type: application/json' \
-    -d '{"share_type":"group","target":"'"$GID"'","permission":"r"}' >/dev/null
+GRO=$(api -X POST "$BASE/api2/groups/$GID/repos/" -H 'Content-Type: application/json' \
+    -d '{"repo_name":"cli-grp-ro-'"$$"'","permission":"r"}')
+GROREPO=$(echo "$GRO" | jget "d['repo_id']")
 mkdir -p "$WORK/grpro"
 seaf-cli sync -c "$CONF2" -l "$GROREPO" -s "$BASE" -u bob@test -p bobpass123 -d "$WORK/grpro" -T "$TOK2" >/dev/null 2>&1
 wait_until 30 test -d "$WORK/grpro" && ok "group read-only library synced" || bad "group ro sync failed"
+D=$(apib "$BASE/api2/repos/$GROREPO/dir/?p=/")
+echo "$D" | grep -q '"user_perm":"r"' && ok "directory reports the member as r" || bad "ro dir user_perm: $D"
 printf 'should be refused\n' > "$WORK/grpro/denied.txt"
 grp_ro_error() { grep -q "non-writable" "$CONF2/logs/seafile.log" 2>/dev/null; }
 wait_until 20 grp_ro_error && ok "client refuses writes to a group r share" || bad "no non-writable error for group r share"
