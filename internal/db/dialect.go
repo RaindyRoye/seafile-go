@@ -69,8 +69,11 @@ CREATE TABLE IF NOT EXISTS trash (
 CREATE INDEX IF NOT EXISTS idx_trash_repo ON trash(repo_id, deleted_at DESC);
 CREATE TABLE IF NOT EXISTS groups (
   id         TEXT PRIMARY KEY,
+  seq        INTEGER NOT NULL DEFAULT 0,
   name       TEXT NOT NULL,
   creator    TEXT NOT NULL,
+  parent_group_id INTEGER NOT NULL DEFAULT 0,
+  wiki_enabled INTEGER NOT NULL DEFAULT 0,
   ctime      INTEGER NOT NULL,
   mtime      INTEGER NOT NULL
 );
@@ -78,6 +81,7 @@ CREATE INDEX IF NOT EXISTS idx_groups_creator ON groups(creator);
 CREATE TABLE IF NOT EXISTS group_members (
   group_id   TEXT NOT NULL,
   user_id    TEXT NOT NULL,
+  is_staff   INTEGER NOT NULL DEFAULT 0,
   ctime      INTEGER NOT NULL,
   PRIMARY KEY (group_id, user_id)
 );
@@ -193,16 +197,21 @@ CREATE TABLE IF NOT EXISTS trash (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS groups (
   id         VARCHAR(64)  NOT NULL,
+  seq        BIGINT       NOT NULL DEFAULT 0,
   name       VARCHAR(255) NOT NULL,
   creator    VARCHAR(64)  NOT NULL,
+  parent_group_id BIGINT  NOT NULL DEFAULT 0,
+  wiki_enabled TINYINT    NOT NULL DEFAULT 0,
   ctime      BIGINT       NOT NULL,
   mtime      BIGINT       NOT NULL,
   PRIMARY KEY (id),
-  KEY idx_groups_creator (creator)
+  KEY idx_groups_creator (creator),
+  UNIQUE KEY idx_groups_seq (seq)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS group_members (
   group_id VARCHAR(64) NOT NULL,
   user_id  VARCHAR(64) NOT NULL,
+  is_staff TINYINT     NOT NULL DEFAULT 0,
   ctime    BIGINT      NOT NULL,
   PRIMARY KEY (group_id, user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

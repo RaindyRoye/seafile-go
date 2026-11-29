@@ -138,6 +138,59 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/groups/{gid}/members", s.wrap(s.handleGroupAddMember))
 	mux.HandleFunc("DELETE /api/v1/groups/{gid}/members/{uid}", s.wrap(s.handleGroupRemoveMember))
 
+	// Official group API. The desktop client and the React UI use both the
+	// legacy /api2 surface and /api/v2.1; they share handlers and expose the
+	// numeric group id stored in groups.seq.
+	for _, prefix := range []string{"/api2", "/api/v2.1"} {
+		mux.HandleFunc("GET "+prefix+"/groups", s.wrap(s.handleOfficialGroupList))
+		mux.HandleFunc("GET "+prefix+"/groups/{$}", s.wrap(s.handleOfficialGroupList))
+		mux.HandleFunc("POST "+prefix+"/groups", s.wrap(s.handleOfficialGroupCreate))
+		mux.HandleFunc("POST "+prefix+"/groups/{$}", s.wrap(s.handleOfficialGroupCreate))
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}", s.wrap(s.handleOfficialGroupDetail))
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}/{$}", s.wrap(s.handleOfficialGroupDetail))
+		mux.HandleFunc("PUT "+prefix+"/groups/{gid}", s.wrap(s.handleOfficialGroupUpdate))
+		mux.HandleFunc("PUT "+prefix+"/groups/{gid}/{$}", s.wrap(s.handleOfficialGroupUpdate))
+		mux.HandleFunc("DELETE "+prefix+"/groups/{gid}", s.wrap(s.handleOfficialGroupDelete))
+		mux.HandleFunc("DELETE "+prefix+"/groups/{gid}/{$}", s.wrap(s.handleOfficialGroupDelete))
+
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}/members", s.wrap(s.handleOfficialGroupMembers))
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}/members/{$}", s.wrap(s.handleOfficialGroupMembers))
+		mux.HandleFunc("POST "+prefix+"/groups/{gid}/members", s.wrap(s.handleOfficialGroupAddMember))
+		mux.HandleFunc("POST "+prefix+"/groups/{gid}/members/{$}", s.wrap(s.handleOfficialGroupAddMember))
+		mux.HandleFunc("POST "+prefix+"/groups/{gid}/members/bulk", s.wrap(s.handleOfficialGroupBulkAdd))
+		mux.HandleFunc("POST "+prefix+"/groups/{gid}/members/bulk/{$}", s.wrap(s.handleOfficialGroupBulkAdd))
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}/members/{email}", s.wrap(s.handleOfficialGroupMemberDetail))
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}/members/{email}/{$}", s.wrap(s.handleOfficialGroupMemberDetail))
+		mux.HandleFunc("PUT "+prefix+"/groups/{gid}/members/{email}", s.wrap(s.handleOfficialGroupSetAdmin))
+		mux.HandleFunc("PUT "+prefix+"/groups/{gid}/members/{email}/{$}", s.wrap(s.handleOfficialGroupSetAdmin))
+		mux.HandleFunc("DELETE "+prefix+"/groups/{gid}/members/{email}", s.wrap(s.handleOfficialGroupRemoveMember))
+		mux.HandleFunc("DELETE "+prefix+"/groups/{gid}/members/{email}/{$}", s.wrap(s.handleOfficialGroupRemoveMember))
+	}
+	for _, prefix := range []string{"/api2", "/api/v2.1"} {
+		lib := "repos"
+		if prefix == "/api/v2.1" {
+			lib = "libraries"
+		}
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}/"+lib, s.wrap(s.handleOfficialGroupRepos))
+		mux.HandleFunc("GET "+prefix+"/groups/{gid}/"+lib+"/{$}", s.wrap(s.handleOfficialGroupRepos))
+		mux.HandleFunc("POST "+prefix+"/groups/{gid}/"+lib, s.wrap(s.handleOfficialGroupAddRepo))
+		mux.HandleFunc("POST "+prefix+"/groups/{gid}/"+lib+"/{$}", s.wrap(s.handleOfficialGroupAddRepo))
+		mux.HandleFunc("DELETE "+prefix+"/groups/{gid}/"+lib+"/{repo_id}", s.wrap(s.handleOfficialGroupRemoveRepo))
+		mux.HandleFunc("DELETE "+prefix+"/groups/{gid}/"+lib+"/{repo_id}/{$}", s.wrap(s.handleOfficialGroupRemoveRepo))
+	}
+	mux.HandleFunc("GET /api/v2.1/all-groups", s.wrap(s.handleAllGroups))
+	mux.HandleFunc("GET /api/v2.1/all-groups/{$}", s.wrap(s.handleAllGroups))
+	mux.HandleFunc("GET /api/v2.1/shareable-groups", s.wrap(s.handleShareableGroups))
+	mux.HandleFunc("GET /api/v2.1/shareable-groups/{$}", s.wrap(s.handleShareableGroups))
+	mux.HandleFunc("GET /api/v2.1/groups/{gid}/group-owned-libraries", s.wrap(s.handleGroupOwnedLibraries))
+	mux.HandleFunc("GET /api/v2.1/groups/{gid}/group-owned-libraries/{$}", s.wrap(s.handleGroupOwnedLibraries))
+	mux.HandleFunc("POST /api/v2.1/groups/{gid}/group-owned-libraries", s.wrap(s.handleGroupOwnedLibraries))
+	mux.HandleFunc("POST /api/v2.1/groups/{gid}/group-owned-libraries/{$}", s.wrap(s.handleGroupOwnedLibraries))
+
+	// Unknown API paths must be JSON 404s, not the web UI's HTML index.
+	mux.HandleFunc("/api2/", apiNotFound)
+	mux.HandleFunc("/api/v2.1/", apiNotFound)
+
 	mux.HandleFunc("GET /api/v1/repos/{id}/trash", s.wrap(s.handleTrashList))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash/{trashID}", s.wrap(s.handleTrashDelete))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/trash", s.wrap(s.handleTrashDelete))

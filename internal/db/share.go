@@ -9,6 +9,7 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -20,16 +21,6 @@ const (
 	PermRW = "rw"
 	PermRO = "r"
 )
-
-// Group is a named set of users that can share libraries.
-type Group struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Creator string `json:"creator"`
-	CTime   int64  `json:"ctime"`
-	MTime   int64  `json:"mtime"`
-	Members int64  `json:"members,omitempty"`
-}
 
 // Share is one grant: a user or a group may read (or read+write) a library.
 type Share struct {
@@ -144,6 +135,37 @@ func (s *Store) ListShares(repoID string) ([]*Share, error) {
 
 // ---- groups --------------------------------------------------------------
 
+// Group is a named set of users that can share libraries. Seq is the numeric
+// id the official /api2 and /api/v2.1 endpoints expose; ID stays the internal
+// text key so existing repo_shares rows are never rewritten.
+type Group struct {
+	ID            string `json:"id"`
+	Seq           int64  `json:"seq"`
+	Name          string `json:"name"`
+	Creator       string `json:"creator"`
+	ParentGroupID int64  `json:"parent_group_id"`
+	WikiEnabled   bool   `json:"wiki_enabled"`
+	CTime         int64  `json:"ctime"`
+	MTime         int64  `json:"mtime"`
+	Members       int64  `json:"members,omitempty"`
+}
+
+// GroupMember is one membership with the group-level role. It is distinct
+// from User.IsAdmin, which is the site administrator flag.
+type GroupMember struct {
+	ID      string `json:"id"`
+	Email   string `json:"email"`
+	Name    string `json:"name"`
+	IsStaff bool   `json:"is_staff"`
+	CTime   int64  `json:"ctime"`
+}
+
+func (s *Store) nextGroupSeq() (int64, error) {
+	var n int64
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(seq),0)+1 FROM groups`).Scan(&n)
+	return n, err
+}
+
 // CreateGroup makes an empty group owned by the creator.
 func (s *Store) CreateGroup(g *Group) error {
 	now := time.Now().Unix()
@@ -151,38 +173,54 @@ func (s *Store) CreateGroup(g *Group) error {
 		g.CTime = now
 	}
 	g.MTime = now
-	_, err := s.db.Exec(`INSERT INTO groups (id, name, creator, ctime, mtime) VALUES (?,?,?,?,?)`,
-		g.ID, g.Name, g.Creator, g.CTime, g.MTime)
+	if g.Seq == 0 {
+		seq, err := s.nextGroupSeq()
+		if err != nil {
+			return err
+		}
+		g.Seq = seq
+	}
+	_, err := s.db.Exec(`INSERT INTO groups (id, seq, name, creator, parent_group_id, wiki_enabled, ctime, mtime)
+		VALUES (?,?,?,?,?,?,?,?)`,
+		g.ID, g.Seq, g.Name, g.Creator, g.ParentGroupID, boolInt(g.WikiEnabled), g.CTime, g.MTime)
 	return err
 }
 
-// GroupByID loads one group.
-func (s *Store) GroupByID(id string) (*Group, error) {
+func scanGroup(row interface{ Scan(...any) error }) (*Group, error) {
 	g := &Group{}
-	err := s.db.QueryRow(`SELECT id, name, creator, ctime, mtime,
-			(SELECT COUNT(*) FROM group_members m WHERE m.group_id = groups.id)
-		FROM groups WHERE id = ?`, id).
-		Scan(&g.ID, &g.Name, &g.Creator, &g.CTime, &g.MTime, &g.Members)
+	var wiki int
+	err := row.Scan(&g.ID, &g.Seq, &g.Name, &g.Creator, &g.ParentGroupID, &wiki, &g.CTime, &g.MTime, &g.Members)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoRepo
 	}
 	if err != nil {
 		return nil, err
 	}
+	g.WikiEnabled = wiki != 0
 	return g, nil
+}
+
+const groupSelect = `SELECT g.id, g.seq, g.name, g.creator, g.parent_group_id, g.wiki_enabled, g.ctime, g.mtime,
+	(SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id)`
+
+// GroupByID loads one group by its internal text key.
+func (s *Store) GroupByID(id string) (*Group, error) {
+	return scanGroup(s.db.QueryRow(groupSelect+` FROM groups g WHERE g.id = ?`, id))
+}
+
+// GroupBySeq loads one group by the numeric id used by the official API.
+func (s *Store) GroupBySeq(seq int64) (*Group, error) {
+	return scanGroup(s.db.QueryRow(groupSelect+` FROM groups g WHERE g.seq = ?`, seq))
 }
 
 // ListGroups returns groups the user belongs to or created (admins see all).
 func (s *Store) ListGroups(userID string, isAdmin bool) ([]*Group, error) {
-	q := `SELECT g.id, g.name, g.creator, g.ctime, g.mtime,
-			(SELECT COUNT(*) FROM group_members m2 WHERE m2.group_id = g.id)
-		FROM groups g`
 	var rows *sql.Rows
 	var err error
 	if isAdmin {
-		rows, err = s.db.Query(q + ` ORDER BY g.mtime DESC`)
+		rows, err = s.db.Query(groupSelect + ` FROM groups g ORDER BY g.mtime DESC`)
 	} else {
-		rows, err = s.db.Query(q+` WHERE g.creator = ?
+		rows, err = s.db.Query(groupSelect+` FROM groups g WHERE g.creator = ?
 			OR EXISTS(SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = ?)
 			ORDER BY g.mtime DESC`, userID, userID)
 	}
@@ -193,18 +231,70 @@ func (s *Store) ListGroups(userID string, isAdmin bool) ([]*Group, error) {
 	out := []*Group{}
 	for rows.Next() {
 		g := &Group{}
-		if err := rows.Scan(&g.ID, &g.Name, &g.Creator, &g.CTime, &g.MTime, &g.Members); err != nil {
+		var wiki int
+		if err := rows.Scan(&g.ID, &g.Seq, &g.Name, &g.Creator, &g.ParentGroupID, &wiki, &g.CTime, &g.MTime, &g.Members); err != nil {
 			return nil, err
 		}
+		g.WikiEnabled = wiki != 0
 		out = append(out, g)
 	}
 	return out, rows.Err()
 }
 
+// AllGroups is the system-wide list used by /api/v2.1/all-groups/.
+func (s *Store) AllGroups() ([]*Group, error) {
+	return s.ListGroups("", true)
+}
+
+// GroupNameTaken reports a duplicate name, ignoring the group being renamed.
+func (s *Store) GroupNameTaken(name, exceptID string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM groups WHERE LOWER(name) = LOWER(?) AND id <> ?`,
+		strings.TrimSpace(name), exceptID).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) UpdateGroupName(id, name string) error {
+	_, err := s.db.Exec(`UPDATE groups SET name = ?, mtime = ? WHERE id = ?`, name, time.Now().Unix(), id)
+	return err
+}
+
+func (s *Store) UpdateGroupWiki(id string, enabled bool) error {
+	_, err := s.db.Exec(`UPDATE groups SET wiki_enabled = ?, mtime = ? WHERE id = ?`, boolInt(enabled), time.Now().Unix(), id)
+	return err
+}
+
+// SetGroupCreator transfers ownership. The previous owner stays a member,
+// exactly like ccnet's set_group_creator + group_unset_admin sequence.
+func (s *Store) SetGroupCreator(id, userID string) error {
+	_, err := s.db.Exec(`UPDATE groups SET creator = ?, mtime = ? WHERE id = ?`, userID, time.Now().Unix(), id)
+	return err
+}
+
+// DeleteGroup drops the group, its memberships and every group share. Files
+// in the shared libraries are untouched — only access through this group.
+func (s *Store) DeleteGroup(id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM repo_shares WHERE share_type = 'group' AND target_id = ?`,
+		`DELETE FROM group_members WHERE group_id = ?`,
+		`DELETE FROM groups WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // AddGroupMember is idempotent.
 func (s *Store) AddGroupMember(groupID, userID string) error {
-	return s.insertIgnore(`INSERT INTO group_members (group_id, user_id, ctime) VALUES (?,?,?)`,
-		groupID, userID, time.Now().Unix())
+	return s.insertIgnore(`INSERT INTO group_members (group_id, user_id, is_staff, ctime) VALUES (?,?,?,?)`,
+		groupID, userID, 0, time.Now().Unix())
 }
 
 // RemoveGroupMember drops a membership; the group creator keeps theirs.
@@ -226,7 +316,28 @@ func (s *Store) IsGroupMember(groupID, userID string) (bool, error) {
 	return true, nil
 }
 
-// GroupMembers returns the member list of a group.
+// GroupRole returns membership and the group-admin flag in one query.
+func (s *Store) GroupRole(groupID, userID string) (member, staff bool, err error) {
+	var isStaff int
+	err = s.db.QueryRow(`SELECT is_staff FROM group_members WHERE group_id = ? AND user_id = ?`,
+		groupID, userID).Scan(&isStaff)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, isStaff != 0, nil
+}
+
+func (s *Store) SetGroupMemberAdmin(groupID, userID string, staff bool) error {
+	_, err := s.db.Exec(`UPDATE group_members SET is_staff = ? WHERE group_id = ? AND user_id = ?`,
+		boolInt(staff), groupID, userID)
+	return err
+}
+
+// GroupMembers returns the member list of a group. IsAdmin remains the site
+// role; callers that need the group role use GroupMembersDetailed.
 func (s *Store) GroupMembers(groupID string) ([]*User, error) {
 	rows, err := s.db.Query(`SELECT u.id, u.email, u.name, u.passwd, u.is_admin, u.ctime
 		FROM group_members m JOIN users u ON u.id = m.user_id
@@ -244,6 +355,80 @@ func (s *Store) GroupMembers(groupID string) ([]*User, error) {
 		}
 		u.IsAdmin = admin != 0
 		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// GroupMembersDetailed returns memberships including the group-admin flag.
+func (s *Store) GroupMembersDetailed(groupID string) ([]*GroupMember, error) {
+	rows, err := s.db.Query(`SELECT u.id, u.email, u.name, m.is_staff, m.ctime
+		FROM group_members m JOIN users u ON u.id = m.user_id
+		WHERE m.group_id = ? ORDER BY m.is_staff DESC, u.ctime`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*GroupMember{}
+	for rows.Next() {
+		m := &GroupMember{}
+		var staff int
+		if err := rows.Scan(&m.ID, &m.Email, &m.Name, &staff, &m.CTime); err != nil {
+			return nil, err
+		}
+		m.IsStaff = staff != 0
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// GroupMemberByUserID loads one membership.
+func (s *Store) GroupMemberByUserID(groupID, userID string) (*GroupMember, error) {
+	m := &GroupMember{}
+	var staff int
+	err := s.db.QueryRow(`SELECT u.id, u.email, u.name, m.is_staff, m.ctime
+		FROM group_members m JOIN users u ON u.id = m.user_id
+		WHERE m.group_id = ? AND m.user_id = ?`, groupID, userID).
+		Scan(&m.ID, &m.Email, &m.Name, &staff, &m.CTime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoRepo
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.IsStaff = staff != 0
+	return m, nil
+}
+
+// GroupRepo is a library shared with a group.
+type GroupRepo struct {
+	Repo
+	OwnerEmail string `json:"owner_email"`
+	OwnerName  string `json:"owner_name"`
+}
+
+// GroupRepos lists every library shared to a group, newest first.
+func (s *Store) GroupRepos(groupID string) ([]*GroupRepo, error) {
+	rows, err := s.db.Query(`SELECT r.id, r.owner, r.name, r.desc, r.head, r.ctime, r.mtime,
+			r.size, r.files, r.encrypted, s.permission, COALESCE(u.email,''), COALESCE(u.name,'')
+		FROM repos r
+		JOIN repo_shares s ON s.repo_id = r.id AND s.share_type = 'group' AND s.target_id = ?
+		LEFT JOIN users u ON u.id = r.owner
+		ORDER BY r.mtime DESC`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*GroupRepo{}
+	for rows.Next() {
+		gr := &GroupRepo{}
+		var enc int
+		if err := rows.Scan(&gr.ID, &gr.Owner, &gr.Name, &gr.Desc, &gr.Head, &gr.CTime, &gr.MTime,
+			&gr.Size, &gr.Files, &enc, &gr.Perm, &gr.OwnerEmail, &gr.OwnerName); err != nil {
+			return nil, err
+		}
+		gr.Encrypted = enc != 0
+		gr.ShareType = "s-group"
+		out = append(out, gr)
 	}
 	return out, rows.Err()
 }

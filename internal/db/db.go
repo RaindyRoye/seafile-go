@@ -59,7 +59,12 @@ func Open(path string) (*Store, error) {
 		d.Close()
 		return nil, err
 	}
-	return &Store{db: d, drv: "sqlite"}, nil
+	s := &Store{db: d, drv: "sqlite"}
+	if err := s.migrate(); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 // OpenMySQL opens the metadata database on a MySQL server. The importer uses
@@ -80,7 +85,12 @@ func OpenMySQL(dsn string) (*Store, error) {
 		d.Close()
 		return nil, err
 	}
-	return &Store{db: d, drv: "mysql"}, nil
+	s := &Store{db: d, drv: "mysql"}
+	if err := s.migrate(); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 // OpenDSN opens either flavour: a "mysql://" DSN goes to MySQL, anything else
@@ -276,7 +286,7 @@ func (s *Store) ListRepos(userID string, isAdmin bool) ([]*Repo, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Repo
+	out := []*Repo{}
 	for rows.Next() {
 		r := &Repo{}
 		var enc int
