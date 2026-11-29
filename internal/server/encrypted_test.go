@@ -91,8 +91,12 @@ func encFixture(t *testing.T) (http.Handler, string, []byte) {
 	if err := core.SaveCommit(obj, commit); err != nil {
 		t.Fatal(err)
 	}
+	admin, err := meta.UserByEmail("admin@test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := meta.CreateRepo(&db.Repo{
-		ID: encRepoID, Owner: "admin@test", Name: "加密库", Head: commit.CommitID,
+		ID: encRepoID, Owner: admin.ID, Name: "加密库", Head: commit.CommitID,
 		CTime: now, MTime: now, Size: int64(len(plain)), Files: 1, Encrypted: true,
 	}); err != nil {
 		t.Fatal(err)

@@ -123,6 +123,7 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh / client-cl
 - 拖拽上传（XHR 进度托盘）+ 上传按钮；一次多选 → **只产生 1 个 commit**
 - 新建文件夹（支持 `/a/b/c` 多级一次建）、重命名 / 跨目录移动、删除（目录递归）
 - 文件版本历史弹窗 + 一键恢复；历史里只列**真正改过该文件**的提交
+- 管理员额外有「全部资料库」入口：列出全库，他人库默认只读；只有显式共享 `rw` 后才能改
 - 深浅色自适应
 
 | 库视图 | 嵌套目录 | 版本历史 |
@@ -139,7 +140,9 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh / client-cl
 | POST | `/auth/logout` | 注销当前 token |
 | GET | `/me` | 当前用户 |
 | GET | `/server-info` | 服务端能力/版本 |
-| GET/POST | `/repos` | 列库 / 建库 |
+| GET | `/repos` | 列当前用户可见的库（自建 + 显式共享 + 组库） |
+| POST | `/repos` | 建库 |
+| GET | `/admin/repos` | 管理员全库列表，他人库默认 `r` |
 | PATCH/DELETE | `/repos/{id}` | 改名 / 删除 |
 | GET | `/repos/{id}/status` | head、大小、文件数 |
 | GET | `/repos/{id}/dir?path=&commit=` | 列目录（可看历史快照） |

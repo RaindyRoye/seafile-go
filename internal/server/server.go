@@ -125,6 +125,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/server-info", s.handleServerInfo)
 
 	mux.HandleFunc("GET /api/v1/repos", s.wrap(s.handleListRepos))
+	mux.HandleFunc("GET /api/v1/admin/repos", s.wrap(s.handleAdminListRepos))
 	mux.HandleFunc("POST /api/v1/repos", s.wrap(s.handleCreateRepo))
 	mux.HandleFunc("PATCH /api/v1/repos/{id}", s.wrap(s.handleRenameRepo))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}", s.wrap(s.handleDeleteRepo))
@@ -389,7 +390,7 @@ func (s *Server) handleAuthSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": map[string]any{"id": u.ID, "email": u.Email, "name": u.Name},
+		"user": map[string]any{"id": u.ID, "email": u.Email, "name": u.Name, "is_admin": u.IsAdmin},
 	})
 }
 
@@ -466,17 +467,38 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *db.User) {
 // ---- repos ----------------------------------------------------------------
 
 func (s *Server) handleListRepos(w http.ResponseWriter, r *http.Request, u *db.User) {
-	repos, err := s.Meta.ListRepos(u.ID, u.IsAdmin)
+	// Deliberately not the admin all-library view: the sidebar must show only
+	// libraries the user owns or was explicitly given.
+	repos, err := s.Meta.ListVisibleRepos(u.ID)
 	if err != nil {
 		s.Log.Error("list repos", "err", err)
 		fail(w, http.StatusInternalServerError, "could not list libraries")
 		return
 	}
+	s.enrichRepos(repos, u)
+	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
+}
+
+func (s *Server) handleAdminListRepos(w http.ResponseWriter, r *http.Request, u *db.User) {
+	if !u.IsAdmin {
+		fail(w, http.StatusForbidden, "administrator only")
+		return
+	}
+	repos, err := s.Meta.ListAllRepos(u.ID)
+	if err != nil {
+		s.Log.Error("list all repos", "err", err)
+		fail(w, http.StatusInternalServerError, "could not list libraries")
+		return
+	}
+	s.enrichRepos(repos, u)
+	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
+}
+
+func (s *Server) enrichRepos(repos []*db.Repo, u *db.User) {
 	for i := range repos {
 		repos[i].Encrypted = s.Sync.Encrypted(repos[i])
 		repos[i].LibNeedDecrypt = s.repoLocked(repos[i], u)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
 }
 
 func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request, u *db.User) {

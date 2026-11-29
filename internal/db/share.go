@@ -35,8 +35,9 @@ type Share struct {
 
 // ---- permissions ---------------------------------------------------------
 
-// RepoPerm resolves the strongest permission a caller has on a library.
-// "" means no access; ErrNoRepo is left to the caller to translate into 404.
+// RepoPerm resolves the strongest normal permission a caller has on a library.
+// Admin superuser access is read-only on foreign libraries; sharing (or
+// ownership) is required for writes. "" means no access.
 func (s *Store) RepoPerm(repoID, userID string, isAdmin bool) (string, error) {
 	var owner, groupID, ownedPerm string
 	err := s.db.QueryRow(`SELECT owner, group_id, group_perm FROM repos WHERE id = ?`, repoID).
@@ -47,7 +48,7 @@ func (s *Store) RepoPerm(repoID, userID string, isAdmin bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if owner == userID || isAdmin {
+	if owner == userID {
 		return PermRW, nil
 	}
 	// A group-owned library grants its configured permission to every group
@@ -86,6 +87,11 @@ func (s *Store) RepoPerm(repoID, userID string, isAdmin bool) (string, error) {
 	}
 	if groupPerm.Valid {
 		return groupPerm.String, nil
+	}
+	if isAdmin {
+		// Admins can inspect every library, but read-only by default. A real
+		// direct/group share above is the explicit elevation to rw.
+		return PermRO, nil
 	}
 	return "", nil
 }

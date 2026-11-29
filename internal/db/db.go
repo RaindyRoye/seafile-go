@@ -217,10 +217,16 @@ type Repo struct {
 	GroupID   string `json:"group_id,omitempty"`
 	GroupPerm string `json:"group_permission,omitempty"`
 
-	// filled in for listings: the caller's rights on this library. The owner
-	// and admins always see "rw"; a share can downgrade the viewer to "r".
+	// filled in for listings: the caller's effective rights. The owner always
+	// gets "rw"; a share can grant "r" or "rw". An admin gets "r" on foreign
+	// libraries unless an explicit share elevates it.
 	Perm      string `json:"permission"`
-	ShareType string `json:"share_type,omitempty"` // "personal" | "s-group" | "s-user"
+	ShareType string `json:"share_type,omitempty"` // "personal" | "shared" | "s-group" | "admin"
+	AdminView bool   `json:"admin_view,omitempty"`
+
+	// OwnerName / OwnerEmail are filled in only by the admin all-library view.
+	OwnerName  string `json:"owner_name,omitempty"`
+	OwnerEmail string `json:"owner_email,omitempty"`
 
 	// LibNeedDecrypt is a view-level flag for an encrypted library whose
 	// password this user has not supplied yet.
@@ -241,9 +247,9 @@ func (s *Store) CreateRepo(r *Repo) error {
 
 // RepoByID returns a library the user may read.
 // RepoByID returns a library the caller can actually reach: their own, one
-// shared with them, or any library for an admin. Callers that mutate must ask
-// RepoPerm before writing; a shared read-only library is still returned here so
-// that browsing and downloading work.
+// shared with them, or any library for an admin. Admin access to a foreign
+// library is read-only unless a direct/group share grants rw, so the admin
+// console can inspect data without silently mutating it.
 func (s *Store) RepoByID(id, userID string, isAdmin bool) (*Repo, error) {
 	row := s.db.QueryRow(`SELECT id,owner,name,desc,head,ctime,mtime,size,files,encrypted,group_id,group_perm FROM repos WHERE id=?`, id)
 	r, err := scanRepo(row)
@@ -263,39 +269,65 @@ func (s *Store) RepoByID(id, userID string, isAdmin bool) (*Repo, error) {
 		r.ShareType = "s-group"
 	case r.Owner == userID:
 		r.ShareType = "personal"
+	case isAdmin && perm == PermRO:
+		r.ShareType = "admin"
+		r.AdminView = true
 	case perm != "":
 		r.ShareType = "shared"
 	}
 	return r, nil
 }
 
-// ListRepos returns all libraries visible to the user.
-// ListRepos returns every library the caller can reach: owned ones plus those
-// shared to them directly or through a group. Perm carries the effective right.
+// ListVisibleRepos returns the libraries a user normally sees: owned ones,
+// direct shares and group shares. It is the list used by the web sidebar and
+// the official client protocol.
+func (s *Store) ListVisibleRepos(userID string) ([]*Repo, error) {
+	return s.listRepos(userID, false)
+}
+
+// ListAllRepos returns every library on the server for the admin console.
+// Effective permissions are still user-scoped: a foreign library defaults to
+// read-only, and only an explicit direct/group grant can make it writable.
+func (s *Store) ListAllRepos(userID string) ([]*Repo, error) {
+	return s.listRepos(userID, true)
+}
+
+// ListRepos keeps the old signature for internal import/bootstrap callers.
+// Admin listings are the all-library view; normal callers see visible only.
 func (s *Store) ListRepos(userID string, isAdmin bool) ([]*Repo, error) {
-	const cols = `r.id,r.owner,r.name,r.desc,r.head,r.ctime,r.mtime,r.size,r.files,r.encrypted,r.group_id,r.group_perm`
-	var rows *sql.Rows
-	var err error
 	if isAdmin {
-		rows, err = s.db.Query(`SELECT ` + cols + ` FROM repos r ORDER BY r.mtime DESC`)
-	} else {
-		// One query, so a library reachable both by a group share and by
-		// group ownership cannot appear twice. The CASE keeps the strongest
-		// grant: own > group-owned permission > direct/group share.
-		rows, err = s.db.Query(`SELECT `+cols+`,
-			CASE WHEN r.owner = ? THEN 'rw'
-			     WHEN r.group_id <> '' AND r.group_id IN
-			         (SELECT m.group_id FROM group_members m WHERE m.user_id = ?) THEN r.group_perm
-			     ELSE COALESCE((SELECT CASE MAX(CASE sh.permission WHEN 'rw' THEN 3 ELSE 1 END)
-			             WHEN 3 THEN 'rw' WHEN 1 THEN 'r' END
-			         FROM repo_shares sh
-			         WHERE sh.repo_id = r.id AND (
-			             (sh.share_type='user' AND sh.target_id = ?) OR
-			             (sh.share_type='group' AND sh.target_id IN
-			                 (SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))), '')
-			END AS perm
-			FROM repos r ORDER BY r.mtime DESC`, userID, userID, userID, userID)
+		return s.ListAllRepos(userID)
 	}
+	return s.ListVisibleRepos(userID)
+}
+
+func (s *Store) listRepos(userID string, adminView bool) ([]*Repo, error) {
+	const cols = `r.id,r.owner,r.name,r.desc,r.head,r.ctime,r.mtime,r.size,r.files,r.encrypted,r.group_id,r.group_perm`
+	selectCols := cols
+	from := ` FROM repos r`
+	defaultPerm := `''`
+	if adminView {
+		// The admin console needs the human owner, not just the opaque user id.
+		selectCols += `,COALESCE(u.name,''),COALESCE(u.email,'')`
+		from = ` FROM repos r LEFT JOIN users u ON u.id = r.owner`
+		defaultPerm = `'r'`
+	}
+	// One query, so a library reachable both by a group share and by group
+	// ownership cannot appear twice. The CASE keeps the strongest grant:
+	// own > group-owned permission > direct/group share > admin-view default.
+	query := `SELECT ` + selectCols + `,
+		CASE WHEN r.owner = ? THEN 'rw'
+		     WHEN r.group_id <> '' AND r.group_id IN
+		         (SELECT m.group_id FROM group_members m WHERE m.user_id = ?) THEN r.group_perm
+		     ELSE COALESCE((SELECT CASE MAX(CASE sh.permission WHEN 'rw' THEN 3 ELSE 1 END)
+		             WHEN 3 THEN 'rw' WHEN 1 THEN 'r' END
+		         FROM repo_shares sh
+		         WHERE sh.repo_id = r.id AND (
+		             (sh.share_type='user' AND sh.target_id = ?) OR
+		             (sh.share_type='group' AND sh.target_id IN
+		                 (SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))), ` + defaultPerm + `)
+		END AS perm` + from + ` ORDER BY r.mtime DESC`
+	rows, err := s.db.Query(query, userID, userID, userID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -305,28 +337,31 @@ func (s *Store) ListRepos(userID string, isAdmin bool) ([]*Repo, error) {
 		r := &Repo{}
 		var enc int
 		var perm string
-		if isAdmin {
+		if adminView {
 			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime,
-				&r.Size, &r.Files, &enc, &r.GroupID, &r.GroupPerm); err != nil {
+				&r.Size, &r.Files, &enc, &r.GroupID, &r.GroupPerm, &r.OwnerName, &r.OwnerEmail, &perm); err != nil {
 				return nil, err
 			}
-			r.Perm = PermRW
 		} else {
 			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime,
 				&r.Size, &r.Files, &enc, &r.GroupID, &r.GroupPerm, &perm); err != nil {
 				return nil, err
 			}
-			if perm == "" {
-				continue
-			}
-			r.Perm = perm
 		}
+		if perm == "" {
+			continue
+		}
+		r.Perm = perm
 		r.Encrypted = enc != 0
 		switch {
 		case r.GroupID != "":
 			r.ShareType = "s-group"
 		case r.Owner == userID:
 			r.ShareType = "personal"
+		case adminView && perm == PermRO:
+			// Admin can inspect it, but has no owner/group/share grant.
+			r.ShareType = "admin"
+			r.AdminView = true
 		default:
 			r.ShareType = "shared"
 		}

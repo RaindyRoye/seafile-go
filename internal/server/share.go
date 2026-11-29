@@ -16,7 +16,9 @@ import (
 )
 
 // writeAllowed is the single gate every mutating handler goes through. The
-// owner and admins always pass; a share passes only when it is read-write.
+// owner passes, and a share passes only when it is read-write. Being an admin
+// no longer bypasses this: foreign libraries are read-only until explicitly
+// shared with the admin.
 func writeAllowed(w http.ResponseWriter, repo *db.Repo, u *db.User) bool {
 	if repo.Encrypted {
 		// Writing would mean encrypting blocks server-side. Until that exists,
@@ -25,7 +27,7 @@ func writeAllowed(w http.ResponseWriter, repo *db.Repo, u *db.User) bool {
 		fail(w, http.StatusForbidden, "加密库在网页端为只读，请用桌面客户端修改")
 		return false
 	}
-	if u.IsAdmin || repo.Owner == u.ID || repo.Perm == db.PermRW {
+	if repo.Owner == u.ID || repo.Perm == db.PermRW {
 		return true
 	}
 	fail(w, http.StatusForbidden, "this library is read-only for you")

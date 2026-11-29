@@ -208,7 +208,7 @@ func (s *Server) repoJSON(repo *db.Repo) map[string]any {
 }
 
 func (s *Server) handleReposList(w http.ResponseWriter, r *http.Request, u *db.User) {
-	repos, err := s.Meta.ListRepos(u.ID, u.IsAdmin)
+	repos, err := s.Meta.ListVisibleRepos(u.ID)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "database")
 		return

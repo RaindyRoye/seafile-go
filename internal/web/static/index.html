@@ -194,6 +194,9 @@ tbody tr:hover td.act{opacity:1}
 .gRow .acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .gEmpty{padding:22px 16px;color:var(--muted);font-size:12px;text-align:center}
 .groupErr{padding:18px;color:var(--danger)}
+.adminNote{margin:-6px 0 18px;padding:11px 14px;border:1px solid var(--line);border-radius:9px;
+  background:var(--panel);color:var(--muted);font-size:12px;line-height:1.6}
+.adminNote b{color:var(--text);font-weight:600}
 @media (max-width:760px){.groupCols{grid-template-columns:1fr}.groupPage{padding:16px 12px 50px}}
 
 /* modal */
@@ -255,7 +258,10 @@ tbody tr:hover td.act{opacity:1}
     </div>
     <div id="sideNav"><button class="navBtn" id="navGroups">
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5" cy="5" r="2.1"/><circle cx="11" cy="5" r="2.1"/><path d="M1.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4M7.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4"/></svg>
-      群组</button></div>
+      群组</button>
+      <button class="navBtn" id="navAdmin" style="display:none">
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8 13.2 4v4.1c0 3.1-2.1 5.2-5.2 6.1-3.1-.9-5.2-3-5.2-6.1V4z"/><path d="m5.8 8.1 1.5 1.5 3-3"/></svg>
+      全部资料库</button></div>
     <div id="repos"></div>
     <div id="sideFoot">
       <span class="who" id="who"></span>
@@ -310,7 +316,7 @@ tbody tr:hover td.act{opacity:1}
 'use strict';
 
 const $ = (s) => document.querySelector(s);
-const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], repo: null, path: '/', view: 'files', info: null,
+const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], adminRepos: [], repo: null, path: '/', view: 'files', info: null,
   group: null, groups: [], groupMembers: [], groupRepos: [] };
 
 // ---------- helpers ----------
@@ -420,6 +426,7 @@ async function boot() {
     state.info = info;
     $('#verLabel').textContent = info.version;
     $('#who').textContent = (state.user.name || state.user.email);
+    $('#navAdmin').style.display = state.user.is_admin ? '' : 'none';
     $('#login').style.display = 'none';
     $('#loginForm').style.display = 'block';
     $('#registerForm').style.display = 'none';
@@ -478,7 +485,7 @@ async function loadRepos(autoOpen = true) {
         <span>${fmtSize(x.size)} · ${x.files} 个文件${x.share_type === 'shared' ? ' · 共享给我' : ''}${x.share_type === 's-group' ? ' · 群组共享' : ''}</span></div>
     </div>`).join('') || `<div style="padding:14px;color:var(--muted);font-size:12px">还没有资料库，点右上角 + 新建</div>`;
   box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
-  if (state.view === 'groups' || state.view === 'group') return;
+  if (state.view === 'groups' || state.view === 'group' || state.view === 'admin') return;
   if (!autoOpen) return;
   if (!state.repo && !state.repos.length) {
     state.path = '/';
@@ -488,7 +495,11 @@ async function loadRepos(autoOpen = true) {
   else if (state.repo) {
     const cur = state.repos.find(x => x.id === state.repo.id);
     if (cur) { state.repo = cur; markActive(); }
-    else {
+    else if (state.repo.admin_view) {
+      // The admin console can open a library that is intentionally absent
+      // from the normal sidebar list. Keep it open instead of jumping away.
+      markActive();
+    } else {
       // the open library vanished (deleted elsewhere) — fall back instead of
       // leaving a stale listing on screen
       state.repo = null; state.path = '/';
@@ -508,6 +519,7 @@ function markActive() {
     el.classList.toggle('active', state.repo && el.dataset.id === state.repo.id);
   });
   $('#navGroups').classList.toggle('active', state.view === 'groups' || state.view === 'group');
+  $('#navAdmin').classList.toggle('active', state.view === 'admin' || !!(state.repo && state.repo.admin_view));
 }
 
 function showFileBar() {
@@ -526,9 +538,9 @@ $('#newRepo').addEventListener('click', async () => {
   } catch (err) { toast(err.message); }
 });
 
-async function openRepo(id) {
+async function openRepo(id, repoHint = null) {
   showFileBar();
-  const repo = state.repos.find(x => x.id === id) || (await api('/repos/' + id + '/status')).repo;
+  const repo = repoHint || state.repos.find(x => x.id === id) || (await api('/repos/' + id + '/status')).repo;
   if (repo.encrypted && repo.lib_need_decrypt) {
     const pw = prompt(`「${repo.name}」是加密库，请输入库密码`);
     if (!pw) return;
@@ -551,6 +563,7 @@ function crumbHTML(path) {
   const parts = path.split('/').filter(Boolean);
   let acc = '';
   let out = `<a data-p="/">${esc(state.repo.name)}</a>`;
+  if (state.repo.admin_view) out += ' <span class="ro">管理员只读</span>';
   for (const p of parts) {
     acc += '/' + p;
     out += ` / <a data-p="${esc(acc)}">${esc(p)}</a>`;
@@ -571,7 +584,11 @@ async function loadDir() {
   } catch (err) {
     if (p !== '/') { state.path = '/'; return loadDir(); }
     // library deleted or head broken: resync the list, do not strand the view
-    if (/not found/i.test(err.message)) { await loadRepos(); return; }
+    if (/not found/i.test(err.message)) {
+      if (state.repo && state.repo.admin_view) { state.repo = null; showAdminRepos(); }
+      else await loadRepos();
+      return;
+    }
     toast(err.message);
     return;
   }
@@ -598,7 +615,7 @@ async function loadDir() {
   // A locked library is browse-only, but once unlocked it is writable again;
   // the previous check disabled uploads for every encrypted library forever.
   const canWrite = state.repo.permission !== 'r' && !state.repo.lib_need_decrypt;
-  const owns = state.repo.share_type !== 'shared' && state.repo.share_type !== 's-group';
+  const owns = state.repo.share_type === 'personal';
   $('#btnShare').style.display = owns ? '' : 'none';
   $('#btnTrash').style.display = owns ? '' : 'none';
   if (!canWrite) {
@@ -619,7 +636,7 @@ async function loadDir() {
       <td class="act">
         ${e.type === 'file' && isPreviewableName(e.name) ? '<button class="ghost" data-a="preview">预览</button>' : ''}
         ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
-        ${e.type === 'file' && state.info && state.info.wopi && isOfficeName(e.name) ? '<button class="ghost" data-a="edit">在线编辑</button>' : ''}
+        ${e.type === 'file' && canWrite && state.info && state.info.wopi && isOfficeName(e.name) ? '<button class="ghost" data-a="edit">在线编辑</button>' : ''}
         ${state.repo.permission !== 'r' ? '<button class="ghost" data-a="share">链接</button>' : ''}
         ${canWrite ? '<button class="ghost" data-a="rename">重命名</button><button class="ghost danger" data-a="delete">删除</button>' : ''}
       </td>
@@ -731,7 +748,7 @@ async function loadTrash() {
   // A locked library is browse-only, but once unlocked it is writable again;
   // the previous check disabled uploads for every encrypted library forever.
   const canWrite = state.repo.permission !== 'r' && !state.repo.lib_need_decrypt;
-  const owns = state.repo.share_type !== 'shared' && state.repo.share_type !== 's-group';
+  const owns = state.repo.share_type === 'personal';
   $('#btnShare').style.display = owns ? '' : 'none';
   $('#btnTrash').style.display = owns ? '' : 'none';
   if (!canWrite) {
@@ -777,6 +794,63 @@ async function loadTrash() {
         } catch (err) { toast(err.message); }
       }
     }));
+  });
+}
+
+// ---------- admin all libraries ----------
+$('#navAdmin').addEventListener('click', showAdminRepos);
+
+function showAdminRepos() {
+  state.view = 'admin';
+  state.repo = null;
+  state.group = null;
+  state.path = '/';
+  $('#bar').style.display = 'none';
+  markActive();
+  $('#list').innerHTML = '<div class="groupPage"><div class="gEmpty">加载全部资料库…</div></div>';
+  loadAdminRepos();
+}
+
+async function loadAdminRepos() {
+  try {
+    const r = await api('/admin/repos');
+    state.adminRepos = r.repos || [];
+    renderAdminRepos();
+  } catch (err) {
+    $('#list').innerHTML = `<div class="groupPage"><div class="groupErr">${esc(err.message)}</div></div>`;
+  }
+}
+
+function renderAdminRepos() {
+  const cards = state.adminRepos.map(x => {
+    const owner = x.group_id ? '群组资料库' : (x.owner_name || x.owner_email || x.owner);
+    const mine = x.share_type === 'personal';
+    const granted = x.share_type === 'shared';
+    const badge = mine ? '<span class="badge owner">我的库</span>'
+      : x.group_id ? '<span class="badge">群组库</span>'
+      : granted ? '<span class="badge">已共享</span>'
+      : '<span class="badge">管理员可见</span>';
+    return `
+    <div class="groupCard" data-id="${esc(x.id)}">
+      <b>${esc(x.name)}${x.encrypted ? ' 🔒' : ''} ${badge}</b>
+      <span>所有者 ${esc(owner)}</span>
+      <span>${x.permission === 'r' ? '只读' : '可读写'} · ${fmtSize(x.size)} · ${x.files} 个文件</span>
+    </div>`;
+  }).join('');
+  $('#list').innerHTML = `<div class="groupPage">
+    <div class="groupTop">
+      <b style="font-size:18px">全部资料库</b><span class="grow"></span>
+      <button class="ghost" id="aRefresh">刷新</button>
+    </div>
+    <div class="adminNote"><b>管理员默认只读查看他人资料库。</b>这里列出服务器上的全部资料库；需要修改时，应由库所有者显式共享「可读写」权限。</div>
+    ${cards ? `<div class="groupList">${cards}</div>` : `<div class="gEmpty" style="background:var(--panel);border:1px solid var(--line);border-radius:12px">还没有资料库</div>`}
+  </div>`;
+  $('#aRefresh').addEventListener('click', loadAdminRepos);
+  $('#list').querySelectorAll('.groupCard').forEach(el => {
+    el.addEventListener('click', () => {
+      const repo = state.adminRepos.find(x => x.id === el.dataset.id);
+      openRepo(el.dataset.id, repo);
+    });
   });
 }
 
