@@ -1092,18 +1092,36 @@ func inlineMime(name string) string {
 		return "image/gif"
 	case ".webp":
 		return "image/webp"
+	case ".bmp":
+		return "image/bmp"
+	case ".avif":
+		return "image/avif"
 	case ".txt", ".md", ".log":
 		return "text/plain; charset=utf-8"
 	case ".csv":
 		return "text/csv; charset=utf-8"
-	case ".mp4":
+	case ".mp4", ".m4v":
 		return "video/mp4"
 	case ".webm":
 		return "video/webm"
+	case ".ogv":
+		return "video/ogg"
+	case ".mov":
+		return "video/quicktime"
+	case ".mkv":
+		return "video/x-matroska"
 	case ".mp3":
 		return "audio/mpeg"
 	case ".m4a":
 		return "audio/mp4"
+	case ".aac":
+		return "audio/aac"
+	case ".wav":
+		return "audio/wav"
+	case ".flac":
+		return "audio/flac"
+	case ".ogg", ".oga", ".opus":
+		return "audio/ogg"
 	default:
 		return "application/octet-stream"
 	}

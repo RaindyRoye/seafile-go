@@ -65,3 +65,61 @@ func TestPDFInlinePreview(t *testing.T) {
 func urlQuery(s string) string {
 	return strings.ReplaceAll(s, " ", "%20")
 }
+
+func TestMediaInlinePreview(t *testing.T) {
+	h, tok := newTestServer(t)
+	rec, out := do(t, h, tok, http.MethodPost, "/api/v1/repos",
+		bytes.NewBufferString(`{"name":"media-preview"}`), "application/json")
+	if rec.Code/100 != 2 {
+		t.Fatalf("create repo: %d %s", rec.Code, out)
+	}
+	repoID := decode[struct {
+		Repo struct {
+			ID string `json:"id"`
+		} `json:"repo"`
+	}](t, out).Repo.ID
+
+	cases := []struct {
+		name string
+		body string
+		typ  string
+	}{
+		{"photo.png", "\x89PNG\r\n\x1a\n", "image/png"},
+		{"clip.mp4", "\x00\x00\x00\x18ftypmp42", "video/mp4"},
+		{"song.mp3", "ID3\x03\x00\x00\x00", "audio/mpeg"},
+	}
+	for _, c := range cases {
+		rec, out = do(t, h, tok, http.MethodPut,
+			"/api/v1/repos/"+repoID+"/file?path=/&name="+c.name, bytes.NewBufferString(c.body), c.typ)
+		if rec.Code/100 != 2 {
+			t.Fatalf("upload %s: %d %s", c.name, rec.Code, out)
+		}
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/v1/repos/"+repoID+"/preview?path=/"+c.name, nil)
+		req.AddCookie(&http.Cookie{Name: "seafile_token", Value: tok})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("preview %s: %d %s", c.name, rr.Code, rr.Body.String())
+		}
+		if got := rr.Header().Get("Content-Type"); got != c.typ {
+			t.Fatalf("%s content type = %q, want %q", c.name, got, c.typ)
+		}
+		if got := rr.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "inline;") {
+			t.Fatalf("%s content disposition = %q", c.name, got)
+		}
+		if rr.Body.String() != c.body {
+			t.Fatalf("%s body differs", c.name)
+		}
+	}
+
+	// Video players seek with byte ranges just like the PDF viewer.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/repos/"+repoID+"/preview?path=/clip.mp4", nil)
+	req.AddCookie(&http.Cookie{Name: "seafile_token", Value: tok})
+	req.Header.Set("Range", "bytes=0-3")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusPartialContent || rr.Body.String() != "\x00\x00\x00\x18" {
+		t.Fatalf("range preview: %d %q", rr.Code, rr.Body.String())
+	}
+}

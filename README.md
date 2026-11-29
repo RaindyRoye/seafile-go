@@ -117,8 +117,9 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh / client-cl
 
 打开 `http://<host>:<port>/` 即是内嵌单页文件管理器（`go:embed`，无外部依赖）：
 
-- 登录 / 库列表 / 面包屑导航；目录**单击**即进入（触屏也能用），PDF 单击/双击打开内联预览，其他文件双击下载
-- PDF 使用浏览器原生阅读器：后台 `preview` 端点返回 `inline`、`application/pdf`，支持 Range 和 HttpOnly cookie 鉴权
+- 登录 / 库列表 / 面包屑导航；目录**单击**即进入（触屏也能用），PDF、图片、视频、音频单击/双击打开内联预览，其他文件双击下载
+- PDF 使用浏览器原生阅读器；图片自适应显示；视频和音乐带原生播放控件，支持进度拖动、音量、全屏
+- 后台 `preview` 端点统一返回 `inline` 和正确的媒体 Content-Type，支持 Range 与 HttpOnly cookie 鉴权
 - 拖拽上传（XHR 进度托盘）+ 上传按钮；一次多选 → **只产生 1 个 commit**
 - 新建文件夹（支持 `/a/b/c` 多级一次建）、重命名 / 跨目录移动、删除（目录递归）
 - 文件版本历史弹窗 + 一键恢复；历史里只列**真正改过该文件**的提交
@@ -148,6 +149,7 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh / client-cl
 | PUT | `/repos/{id}/file?path=&name=` | raw 上传（流式切块） |
 | POST | `/repos/{id}/files?path=` | multipart 批量上传 |
 | GET | `/repos/{id}/file?path=&commit=` | 下载，支持单段 Range（含 suffix、416） |
+| GET | `/repos/{id}/preview?path=&commit=` | 在线预览/播放：PDF、图片、视频、音频，`inline` + Range |
 | GET | `/repos/{id}/commits?limit=` | 提交列表 |
 | GET | `/repos/{id}/history?path=` | 单文件版本历史 |
 | GET/POST | `/repos/{id}/shares` | 列共享 / 授权（`share_type`、`target`、`permission`） |

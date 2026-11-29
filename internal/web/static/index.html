@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Seafile Go</title>
+<link rel="icon" href="data:,">
 <style>
 :root{
   --bg:#f7f8fa; --panel:#fff; --line:#e6e8ec; --text:#1b2430; --muted:#6b7684;
@@ -105,7 +106,7 @@ tbody tr:hover td.act{opacity:1}
 #empty h3{margin:0 0 6px;color:var(--text);font-weight:600}
 #empty p{margin:0;font-size:13px}
 
-/* inline PDF viewer */
+/* inline file viewer: PDF, images, video and audio */
 #viewer{position:fixed;inset:0;background:rgba(10,15,22,.52);display:none;align-items:center;
   justify-content:center;z-index:30;padding:3vh 3vw}
 #viewer.on{display:flex}
@@ -114,9 +115,28 @@ tbody tr:hover td.act{opacity:1}
 #viewerHead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);
   flex:none;min-height:46px}
 #viewerTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#viewerFrame{flex:1;width:100%;border:0;background:#fff}
-@media (max-width:700px){#viewer{padding:0}#viewerBox{width:100%;height:100vh;border-radius:0}}
-@media (prefers-color-scheme:dark){#viewerFrame{background:#fff}}
+#viewerBody{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto;
+  padding:24px;background:#0d1117}
+#viewerBody.pdf{padding:0;display:block;background:#fff}
+#viewerBody iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+#viewerBody img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:4px;
+  box-shadow:0 8px 32px rgba(0,0,0,.45);background:
+    repeating-conic-gradient(#1b2430 0% 25%,#141b24 0% 50%) 50%/24px 24px}
+#viewerBody video{display:block;max-width:100%;max-height:100%;background:#000;border-radius:6px;
+  box-shadow:0 8px 32px rgba(0,0,0,.45);outline:none}
+.viewerAudio{width:min(560px,100%);padding:30px 30px 24px;border:1px solid #2b3542;border-radius:14px;
+  background:linear-gradient(145deg,#182231,#101722);color:#e9eff7;text-align:center;
+  box-shadow:0 14px 40px rgba(0,0,0,.35)}
+.viewerAudioIcon{width:76px;height:76px;margin:0 auto 16px;border-radius:50%;display:flex;align-items:center;
+  justify-content:center;font-size:34px;color:#8fb7ff;background:#1d2b42;border:1px solid #30456b}
+.viewerAudioName{font-weight:600;line-height:1.4;word-break:break-all;margin-bottom:18px}
+.viewerAudio audio{display:block;width:100%}
+.viewerAudioHint{font-size:12px;color:#91a0b5;margin-top:12px}
+.viewerFallback{max-width:520px;padding:30px;text-align:center;color:#dfe7f1}
+.viewerFallbackIcon{font-size:42px;opacity:.55;margin-bottom:12px}
+.viewerFallback p{margin:0 0 18px;color:#a9b6c7;font-size:13px;line-height:1.6}
+@media (max-width:700px){#viewer{padding:0}#viewerBox{width:100%;height:100vh;border-radius:0}
+  #viewerBody{padding:12px}.viewerAudio{padding:22px 18px 18px}}
 
 /* drag overlay */
 #drop{position:fixed;inset:0;background:rgba(47,111,237,.12);border:2px dashed var(--accent);
@@ -267,12 +287,12 @@ tbody tr:hover td.act{opacity:1}
 <div id="viewer">
   <div id="viewerBox">
     <div id="viewerHead">
-      <b id="viewerTitle">PDF 预览</b>
+      <b id="viewerTitle">文件预览</b>
       <button class="ghost" id="viewerDownload">下载</button>
       <button class="ghost" id="viewerNew">新窗口</button>
       <button class="ghost" id="viewerClose">关闭</button>
     </div>
-    <iframe id="viewerFrame" title="PDF 预览"></iframe>
+    <div id="viewerBody"></div>
   </div>
 </div>
 
@@ -597,7 +617,7 @@ async function loadDir() {
       <td class="num">${e.type === 'dir' ? '—' : fmtSize(e.size)}</td>
       <td class="num">${fmtTime(e.mtime)}</td>
       <td class="act">
-        ${e.type === 'file' && isPdfName(e.name) ? '<button class="ghost" data-a="preview">预览</button>' : ''}
+        ${e.type === 'file' && isPreviewableName(e.name) ? '<button class="ghost" data-a="preview">预览</button>' : ''}
         ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
         ${e.type === 'file' && state.info && state.info.wopi && isOfficeName(e.name) ? '<button class="ghost" data-a="edit">在线编辑</button>' : ''}
         ${state.repo.permission !== 'r' ? '<button class="ghost" data-a="share">链接</button>' : ''}
@@ -616,7 +636,7 @@ async function loadDir() {
     let fileClickTimer = null;
     const openFile = () => {
       const p = joinPath(state.path, name);
-      if (isPdfName(name)) previewFile(p, name); else downloadFile(p);
+      if (isPreviewableName(name)) previewFile(p, name); else downloadFile(p);
     };
     tr.addEventListener('click', () => {
       if (type === 'dir') { state.path = joinPath(state.path, name); loadDir(); return; }
@@ -1110,31 +1130,114 @@ async function deleteEntry(name, type) {
   } catch (err) { toast(err.message); }
 }
 
-function isPdfName(name) {
-  return /\.pdf$/i.test(name || '');
+function viewerKind(name) {
+  const ext = (name || '').split('.').pop().toLowerCase();
+  if (ext === 'pdf') return 'pdf';
+  if (['png','jpg','jpeg','gif','webp','bmp','avif'].includes(ext)) return 'image';
+  if (['mp4','webm','ogv','m4v','mov','mkv'].includes(ext)) return 'video';
+  if (['mp3','m4a','wav','aac','flac','ogg','oga','opus'].includes(ext)) return 'audio';
+  return '';
+}
+
+function isPreviewableName(name) {
+  return viewerKind(name) !== '';
 }
 
 function previewUrl(p) {
   return `/api/v1/repos/${state.repo.id}/preview?path=${encodeURIComponent(p)}`;
 }
 
+function viewerFallback(body, name, msg) {
+  body.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'viewerFallback';
+  const icon = document.createElement('div');
+  icon.className = 'viewerFallbackIcon';
+  icon.textContent = '⚠';
+  const p1 = document.createElement('p');
+  p1.textContent = msg || `当前浏览器无法直接播放或显示「${name}」，请下载后使用本地应用打开。`;
+  const dl = document.createElement('button');
+  dl.className = 'ghost';
+  dl.textContent = '下载文件';
+  dl.onclick = () => downloadFile(state.viewerPath);
+  box.append(icon, p1, dl);
+  body.append(box);
+}
+
 function previewFile(p, name) {
-  const frame = $('#viewerFrame');
+  const kind = viewerKind(name);
+  if (!kind) { downloadFile(p); return; }
+  const body = $('#viewerBody');
+  const src = previewUrl(p);
+  state.viewerPath = p;
+  body.className = '';
+  body.innerHTML = '';
   $('#viewerTitle').textContent = name || p.split('/').pop();
-  frame.src = previewUrl(p);
+
+  if (kind === 'pdf') {
+    body.className = 'pdf';
+    const frame = document.createElement('iframe');
+    frame.title = $('#viewerTitle').textContent;
+    frame.src = src;
+    body.append(frame);
+  } else if (kind === 'image') {
+    const img = new Image();
+    img.alt = $('#viewerTitle').textContent;
+    img.onerror = () => viewerFallback(body, name, '图片加载失败，可能是格式不受支持或文件已损坏。');
+    img.src = src;
+    body.append(img);
+  } else if (kind === 'video') {
+    const video = document.createElement('video');
+    video.controls = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.onerror = () => viewerFallback(body, name, '当前浏览器无法播放该视频格式，请下载后使用本地播放器。');
+    video.src = src;
+    body.append(video);
+    video.play().catch(() => {});
+  } else {
+    const card = document.createElement('div');
+    card.className = 'viewerAudio';
+    const icon = document.createElement('div');
+    icon.className = 'viewerAudioIcon';
+    icon.textContent = '♪';
+    const title = document.createElement('div');
+    title.className = 'viewerAudioName';
+    title.textContent = $('#viewerTitle').textContent;
+    const audio = document.createElement('audio');
+    audio.controls = true;
+    audio.autoplay = true;
+    audio.preload = 'metadata';
+    audio.onerror = () => viewerFallback(body, name, '当前浏览器无法播放该音频格式，请下载后使用本地播放器。');
+    audio.src = src;
+    const hint = document.createElement('div');
+    hint.className = 'viewerAudioHint';
+    hint.textContent = '若未自动播放，请点击播放按钮；支持拖动进度和调节音量。';
+    card.append(icon, title, audio, hint);
+    body.append(card);
+    audio.play().catch(() => {});
+  }
+
   $('#viewer').classList.add('on');
   $('#viewerDownload').onclick = () => downloadFile(p);
-  $('#viewerNew').onclick = () => window.open(previewUrl(p), '_blank', 'noopener');
+  $('#viewerNew').onclick = () => window.open(src, '_blank', 'noopener');
 }
 
 function closePreview() {
   $('#viewer').classList.remove('on');
-  $('#viewerFrame').src = 'about:blank';
+  setTimeout(() => {
+    const body = $('#viewerBody');
+    body.innerHTML = '';
+    body.className = '';
+  }, 120);
 }
 
 $('#viewerClose').addEventListener('click', closePreview);
 $('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closePreview(); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#viewer').classList.contains('on')) closePreview(); });
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#viewer').classList.contains('on')) closePreview();
+});
 
 async function downloadFile(p) {
   try {
