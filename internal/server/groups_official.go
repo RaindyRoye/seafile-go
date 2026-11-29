@@ -29,6 +29,7 @@ type officialGroup struct {
 	Name          string   `json:"name"`
 	Owner         string   `json:"owner"`
 	CreatedAt     string   `json:"created_at"`
+	Members       int64    `json:"members"`
 	Admins        []string `json:"admins"`
 	GroupQuota    int64    `json:"group_quota,omitempty"`
 	QuotaUsage    int64    `json:"group_quota_usage"`
@@ -61,7 +62,7 @@ func (s *Server) groupAdmins(g *db.Group) []string {
 func (s *Server) groupInfo(g *db.Group, withRepos bool) any {
 	info := officialGroup{
 		ID: g.Seq, ParentGroupID: g.ParentGroupID, Name: g.Name,
-		Owner: s.groupOwnerEmail(g), CreatedAt: isoTime(g.CTime),
+		Owner: s.groupOwnerEmail(g), CreatedAt: isoTime(g.CTime), Members: g.Members,
 		Admins: s.groupAdmins(g), QuotaUsage: s.groupQuotaUsage(g),
 	}
 	if withRepos {
@@ -103,6 +104,7 @@ func (s *Server) groupRepoInfo(r *db.GroupRepo) map[string]any {
 		"id": r.ID, "repo_id": r.ID, "name": r.Name, "repo_name": r.Name,
 		"size": r.Size, "mtime": r.MTime, "last_modified": isoTime(r.MTime),
 		"encrypted": r.Encrypted, "permission": r.Perm, "owner": r.OwnerEmail,
+		"group_id": r.GroupID, "group_owned": r.GroupID != "",
 		"owner_email": r.OwnerEmail, "owner_name": r.OwnerName,
 		"owner_contact_email": r.OwnerEmail, "starred": false, "monitored": false,
 		"status": "normal", "share_type": "s-group",

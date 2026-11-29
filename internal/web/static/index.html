@@ -119,6 +119,41 @@ tbody tr:hover td.act{opacity:1}
 .up.err .bar i{background:var(--danger)}
 .up.ok .bar i{background:var(--ok)}
 
+/* groups */
+#sideNav{padding:2px 10px 10px;border-bottom:1px solid var(--line)}
+.navBtn{display:flex;align-items:center;gap:9px;width:100%;padding:9px 10px;border:1px solid transparent;
+  border-radius:var(--radius);background:transparent;text-align:left;color:var(--text)}
+.navBtn:hover{background:var(--bg);border-color:transparent;color:var(--text)}
+.navBtn.active{background:var(--accent-weak);border-color:var(--accent-weak);color:var(--accent)}
+.navBtn .ico{width:16px;height:16px;opacity:.8}
+.groupPage{padding:22px 24px 60px;max-width:1100px;margin:0 auto}
+.groupTop{display:flex;align-items:center;gap:8px;margin-bottom:18px;flex-wrap:wrap}
+.groupTop .grow{flex:1}
+.groupHero{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:20px}
+.groupHero h2{margin:0 0 6px;font-size:20px;letter-spacing:-.3px}
+.groupHero p{margin:0;color:var(--muted);font-size:12px}
+.groupHero .acts{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.groupCols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:18px}
+.groupCardBox{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.groupCardBox h3{margin:0;padding:13px 16px;border-bottom:1px solid var(--line);font-size:13px}
+.groupList{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.groupCard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;cursor:pointer;
+  transition:border-color .15s,box-shadow .15s}
+.groupCard:hover{border-color:var(--accent);box-shadow:0 6px 20px rgba(0,0,0,.06)}
+.groupCard b{font-size:15px;display:block;margin-bottom:4px}
+.groupCard span{color:var(--muted);font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gRow{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.gRow:last-child{border-bottom:0}
+.gRow .who{min-width:0;flex:1}
+.gRow .who b{display:block;font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gRow .who small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.gRow .badge{font-size:10px;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 5px;white-space:nowrap}
+.gRow .badge.owner{color:var(--ok)}
+.gRow .acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.gEmpty{padding:22px 16px;color:var(--muted);font-size:12px;text-align:center}
+.groupErr{padding:18px;color:var(--danger)}
+@media (max-width:760px){.groupCols{grid-template-columns:1fr}.groupPage{padding:16px 12px 50px}}
+
 /* modal */
 #modal{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;
   justify-content:center;z-index:25;padding:20px}
@@ -158,6 +193,9 @@ tbody tr:hover td.act{opacity:1}
       <div><b>Seafile Go</b><small id="verLabel">0.1.0-m1</small></div>
       <button class="ghost" id="newRepo" title="新建资料库">+</button>
     </div>
+    <div id="sideNav"><button class="navBtn" id="navGroups">
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5" cy="5" r="2.1"/><circle cx="11" cy="5" r="2.1"/><path d="M1.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4M7.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4"/></svg>
+      群组</button></div>
     <div id="repos"></div>
     <div id="sideFoot">
       <span class="who" id="who"></span>
@@ -200,7 +238,8 @@ tbody tr:hover td.act{opacity:1}
 'use strict';
 
 const $ = (s) => document.querySelector(s);
-const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], repo: null, path: '/', view: 'files', info: null };
+const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], repo: null, path: '/', view: 'files', info: null,
+  group: null, groups: [], groupMembers: [], groupRepos: [] };
 
 // ---------- helpers ----------
 function toast(msg, ms = 2400) {
@@ -226,12 +265,12 @@ function fmtTime(sec) {
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
-async function api(path, opts = {}) {
+async function request(base, path, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
   if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
   if (opts.body && !(opts.body instanceof FormData) && !headers['Content-Type'])
     headers['Content-Type'] = 'application/json';
-  const res = await fetch('/api/v1' + path, Object.assign({}, opts, { headers }));
+  const res = await fetch(base + path, Object.assign({}, opts, { headers }));
   if (res.status === 401) { logout(false); throw new Error('未登录'); }
   const ct = res.headers.get('Content-Type') || '';
   if (!res.ok) {
@@ -243,6 +282,9 @@ async function api(path, opts = {}) {
   if (ct.includes('json')) return res.json();
   return res;
 }
+function api(path, opts) { return request('/api/v1', path, opts); }
+function api2(path, opts) { return request('/api2', path, opts); }
+function api21(path, opts) { return request('/api/v2.1', path, opts); }
 
 // ---------- auth ----------
 $('#loginForm').addEventListener('submit', async (e) => {
@@ -300,7 +342,7 @@ if (!state.token) { boot(); } else { boot(); }
 // ---------- repos ----------
 const ICON_DIR = '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2h4l1.3 1.6h6.9v7.4a.7.7 0 0 1-.7.7H2.5a.7.7 0 0 1-.7-.7V4.9a.7.7 0 0 1 .7-.7z"/></svg>';
 
-async function loadRepos() {
+async function loadRepos(autoOpen = true) {
   const r = await api('/repos');
   state.repos = r.repos || [];
   const box = $('#repos');
@@ -311,6 +353,8 @@ async function loadRepos() {
         <span>${fmtSize(x.size)} · ${x.files} 个文件${x.share_type === 'shared' ? ' · 共享给我' : ''}</span></div>
     </div>`).join('') || `<div style="padding:14px;color:var(--muted);font-size:12px">还没有资料库，点右上角 + 新建</div>`;
   box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
+  if (state.view === 'groups' || state.view === 'group') return;
+  if (!autoOpen) return;
   if (!state.repo && state.repos.length) await openRepo(state.repos[0].id);
   else if (state.repo) {
     const cur = state.repos.find(x => x.id === state.repo.id);
@@ -334,6 +378,12 @@ function markActive() {
   document.querySelectorAll('.repo').forEach(el => {
     el.classList.toggle('active', state.repo && el.dataset.id === state.repo.id);
   });
+  $('#navGroups').classList.toggle('active', state.view === 'groups' || state.view === 'group');
+}
+
+function showFileBar() {
+  $('#bar').style.display = 'flex';
+  $('#navGroups').classList.remove('active');
 }
 
 $('#newRepo').addEventListener('click', async () => {
@@ -348,6 +398,7 @@ $('#newRepo').addEventListener('click', async () => {
 });
 
 async function openRepo(id) {
+  showFileBar();
   const repo = state.repos.find(x => x.id === id) || (await api('/repos/' + id + '/status')).repo;
   if (repo.encrypted && repo.lib_need_decrypt) {
     const pw = prompt(`「${repo.name}」是加密库，请输入库密码`);
@@ -361,6 +412,7 @@ async function openRepo(id) {
   state.repo = repo;
   state.path = '/';
   state.view = 'files';
+  state.group = null;
   markActive();
   await loadDir();
 }
@@ -379,6 +431,7 @@ function crumbHTML(path) {
 
 async function loadDir() {
   if (!state.repo) return;
+  showFileBar();
   if (state.view === 'trash') return loadTrash();
   $('#bar').querySelectorAll('#btnUpload,#btnNewFolder,#btnRefresh').forEach(b => b.style.display = '');
   state.view = 'files';
@@ -510,6 +563,7 @@ $('#btnNewFolder').addEventListener('click', async () => {
 
 // ---------- recycle bin ----------
 async function loadTrash() {
+  showFileBar();
   let data;
   try {
     data = await api(`/repos/${state.repo.id}/trash`);
@@ -577,6 +631,248 @@ async function loadTrash() {
       }
     }));
   });
+}
+
+// ---------- groups ----------
+$('#navGroups').addEventListener('click', showGroupList);
+
+function showGroupList() {
+  state.view = 'groups';
+  state.group = null;
+  state.repo = null;
+  state.path = '/';
+  $('#bar').style.display = 'none';
+  markActive();
+  $('#list').innerHTML = '<div class="groupPage"><div class="gEmpty">加载群组…</div></div>';
+  loadGroupList();
+}
+
+async function loadGroupList() {
+  try {
+    const groups = await api21('/groups');
+    state.groups = groups || [];
+    renderGroupList();
+  } catch (err) {
+    $('#list').innerHTML = `<div class="groupPage"><div class="groupErr">${esc(err.message)}</div></div>`;
+  }
+}
+
+function renderGroupList() {
+  const cards = state.groups.map(g => `
+    <div class="groupCard" data-id="${g.id}">
+      <b>${esc(g.name)}</b>
+      <span>群主 ${esc(g.owner)}</span>
+      <span>${g.members || 0} 位成员 · ${fmtTime(Date.parse(g.created_at) / 1000)}</span>
+    </div>`).join('');
+  $('#list').innerHTML = `<div class="groupPage">
+    <div class="groupTop">
+      <b style="font-size:18px">群组</b><span class="grow"></span>
+      <button class="primary" id="gCreate">新建群组</button>
+    </div>
+    ${cards ? `<div class="groupList">${cards}</div>` : `<div class="gEmpty" style="background:var(--panel);border:1px solid var(--line);border-radius:12px">
+      还没有群组。新建一个，把成员和资料库放进来。</div>`}
+  </div>`;
+  $('#gCreate').addEventListener('click', createGroup);
+  $('#list').querySelectorAll('.groupCard').forEach(el => {
+    el.addEventListener('click', () => openGroup(el.dataset.id));
+  });
+}
+
+async function createGroup() {
+  const name = prompt('群组名称');
+  if (!name) return;
+  try {
+    await api21('/groups', { method: 'POST', body: JSON.stringify({ name }) });
+    toast('群组已创建');
+    await loadGroupList();
+  } catch (err) { toast(err.message); }
+}
+
+async function openGroup(id) {
+  state.view = 'group';
+  state.repo = null;
+  state.group = null;
+  markActive();
+  $('#bar').style.display = 'none';
+  $('#list').innerHTML = '<div class="groupPage"><div class="gEmpty">加载群组…</div></div>';
+  try {
+    const [group, members, repos] = await Promise.all([
+      api21(`/groups/${id}`),
+      api21(`/groups/${id}/members`),
+      api2(`/groups/${id}/repos`)
+    ]);
+    state.group = group;
+    state.groupMembers = members || [];
+    state.groupRepos = repos || [];
+    renderGroupDetail();
+  } catch (err) {
+    $('#list').innerHTML = `<div class="groupPage"><div class="groupErr">${esc(err.message)}</div></div>`;
+  }
+}
+
+function renderGroupDetail() {
+  const g = state.group;
+  if (!g) return;
+  const me = state.user ? state.user.email : '';
+  const isOwner = g.owner === me;
+  const selfMember = state.groupMembers.find(m => m.email === me);
+  const isGroupAdmin = isOwner || !!(selfMember && selfMember.is_admin);
+
+  const memberRows = state.groupMembers.map(m => {
+    const owner = m.email === g.owner;
+    const actions = [];
+    if (owner) {
+      // nothing to do on the owner row
+    } else if (isOwner) {
+      actions.push(`<button class="ghost" data-ma="admin" data-email="${esc(m.email)}" data-on="${m.is_admin ? 'false' : 'true'}">${m.is_admin ? '撤管理员' : '设管理员'}</button>`);
+      actions.push(`<button class="ghost danger" data-ma="remove" data-email="${esc(m.email)}">移除</button>`);
+    } else if (isGroupAdmin && !m.is_admin) {
+      actions.push(`<button class="ghost danger" data-ma="remove" data-email="${esc(m.email)}">移除</button>`);
+    }
+    return `<div class="gRow">
+      <div class="who"><b>${esc(m.name || m.email)}</b><small>${esc(m.email)}</small></div>
+      ${owner ? '<span class="badge owner">群主</span>' : (m.is_admin ? '<span class="badge">组管理员</span>' : '')}
+      <div class="acts">${actions.join('')}</div>
+    </div>`;
+  }).join('') || '<div class="gEmpty">还没有成员</div>';
+
+  const libRows = state.groupRepos.map(r => `
+    <div class="gRow" data-repo="${esc(r.id)}">
+      <div class="who"><b>${esc(r.name)}</b>
+        <small>${r.group_owned ? '组自有库' : '共享自 ' + esc(r.owner_name || r.owner_email || r.owner || '')} · ${r.permission === 'r' ? '只读' : '可读写'} · ${fmtSize(r.size)}</small></div>
+      <div class="acts">
+        <button class="ghost" data-la="open">打开</button>
+        ${isGroupAdmin || r.owner_email === me ? `<button class="ghost danger" data-la="remove" data-own="${r.group_owned ? '1' : '0'}">${r.group_owned ? '删除' : '移出组'}</button>` : ''}
+      </div>
+    </div>`).join('') || '<div class="gEmpty">还没有组资料库</div>';
+
+  $('#list').innerHTML = `<div class="groupPage">
+    <div class="groupTop">
+      <button class="ghost" id="gBack">← 全部群组</button><span class="grow"></span>
+      ${isGroupAdmin ? `<button class="ghost" id="gRename">改名</button>` : ''}
+      ${isOwner ? `<button class="ghost" id="gTransfer">转让群主</button><button class="ghost danger" id="gDelete">解散群组</button>` : ''}
+    </div>
+    <div class="groupHero">
+      <h2>${esc(g.name)}</h2>
+      <p>群主 ${esc(g.owner)} · ${g.members || state.groupMembers.length} 位成员 · 创建于 ${fmtTime(Date.parse(g.created_at) / 1000)}</p>
+      <div class="acts">
+        ${isGroupAdmin ? `<button class="primary" id="gNewLib">新建组自有库</button>
+        <button class="ghost" id="gAddMember">邀请成员</button>` : ''}
+      </div>
+    </div>
+    <div class="groupCols">
+      <section class="groupCardBox"><h3>成员</h3>${memberRows}</section>
+      <section class="groupCardBox"><h3>资料库</h3>${libRows}</section>
+    </div>
+  </div>`;
+
+  $('#gBack').addEventListener('click', showGroupList);
+  const renameBtn = $('#gRename');
+  if (renameBtn) renameBtn.addEventListener('click', () => renameGroup(g));
+  const addBtn = $('#gAddMember');
+  if (addBtn) addBtn.addEventListener('click', addGroupMember);
+  const newLibBtn = $('#gNewLib');
+  if (newLibBtn) newLibBtn.addEventListener('click', createGroupLibrary);
+  if (isOwner) {
+    $('#gTransfer').addEventListener('click', transferGroup);
+    $('#gDelete').addEventListener('click', deleteGroup);
+  }
+  $('#list').querySelectorAll('[data-ma]').forEach(btn => {
+    btn.addEventListener('click', () => updateGroupMember(btn.dataset.ma, btn.dataset.email, btn.dataset.on));
+  });
+  $('#list').querySelectorAll('[data-la]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const row = btn.closest('[data-repo]');
+      if (btn.dataset.la === 'open') openGroupRepo(row.dataset.repo);
+      else removeGroupLibrary(row.dataset.repo, btn.dataset.own === '1');
+    });
+  });
+}
+
+async function renameGroup(g) {
+  const name = prompt('新的群组名称', g.name);
+  if (!name || name === g.name) return;
+  try {
+    await api21(`/groups/${g.id}`, { method: 'PUT', body: JSON.stringify({ name }) });
+    toast('群组已改名'); await openGroup(g.id);
+  } catch (err) { toast(err.message); }
+}
+
+async function addGroupMember() {
+  const email = prompt('成员登录邮箱');
+  if (!email) return;
+  try {
+    await api21(`/groups/${state.group.id}/members`, { method: 'POST', body: JSON.stringify({ email }) });
+    toast('成员已加入'); await openGroup(state.group.id);
+  } catch (err) { toast(err.message); }
+}
+
+async function updateGroupMember(action, email, on) {
+  const g = state.group;
+  try {
+    if (action === 'remove') {
+      if (!confirm(`把 ${email} 移出群组？`)) return;
+      await api21(`/groups/${g.id}/members/${encodeURIComponent(email)}`, { method: 'DELETE' });
+      toast('成员已移除');
+    } else {
+      await api21(`/groups/${g.id}/members/${encodeURIComponent(email)}`, {
+        method: 'PUT', body: JSON.stringify({ is_admin: on === 'true' })
+      });
+      toast(on === 'true' ? '已设为组管理员' : '已撤销组管理员');
+    }
+    await openGroup(g.id);
+  } catch (err) { toast(err.message); }
+}
+
+async function transferGroup() {
+  const g = state.group;
+  const email = prompt('新群主的登录邮箱');
+  if (!email) return;
+  try {
+    await api21(`/groups/${g.id}`, { method: 'PUT', body: JSON.stringify({ owner: email }) });
+    toast('群主已转让'); await openGroup(g.id);
+  } catch (err) { toast(err.message); }
+}
+
+async function deleteGroup() {
+  const g = state.group;
+  if (!confirm(`确定解散「${g.name}」？组自有库会一起删除，共享的个人库只撤共享。`)) return;
+  try {
+    await api21(`/groups/${g.id}`, { method: 'DELETE' });
+    toast('群组已解散'); await loadGroupList();
+  } catch (err) { toast(err.message); }
+}
+
+async function createGroupLibrary() {
+  const g = state.group;
+  const name = prompt('组自有资料库名称');
+  if (!name) return;
+  const perm = confirm('组员默认可读写？选“取消”则建为只读') ? 'rw' : 'r';
+  try {
+    await api21(`/groups/${g.id}/group-owned-libraries`, {
+      method: 'POST', body: JSON.stringify({ name, permission: perm })
+    });
+    toast('组自有库已创建'); await openGroup(g.id);
+  } catch (err) { toast(err.message); }
+}
+
+async function removeGroupLibrary(repoID, owned) {
+  const g = state.group;
+  if (!confirm(owned ? '删除这个组自有库？文件和版本会一起移除。' : '把这个资料库移出群组？不会删除文件。')) return;
+  try {
+    if (owned) await api21(`/groups/${g.id}/group-owned-libraries/${repoID}`, { method: 'DELETE' });
+    else await api2(`/groups/${g.id}/repos/${repoID}/`, { method: 'DELETE' });
+    toast(owned ? '组自有库已删除' : '已移出群组');
+    await openGroup(g.id);
+    await loadRepos(false);
+  } catch (err) { toast(err.message); }
+}
+
+async function openGroupRepo(id) {
+  state.view = 'files';
+  showFileBar();
+  await loadRepos(false);
+  await openRepo(id);
 }
 
 // ---------- sharing ----------
