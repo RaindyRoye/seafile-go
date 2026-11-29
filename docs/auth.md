@@ -92,4 +92,4 @@ location ^~ /saml/ {
 
 - 本地注册：网页表单、`/api/v1/auth/register`、注册后 `/api2/auth-token/` 登录、cookie 会话、开关关闭时返回 403。
 - LDAP：统一认证服务、自动开户、网页与 `/api2` 两个入口、配置校验；真实目录联调需要部署方提供 LDAP 地址与测试账号。
-- SAML：SP metadata 生成、IdP metadata 解析、`/saml/login` 生成带 `SAMLRequest` 的 IdP 重定向、属性名大小写与 NameID 回退；完整 ACS 断言需要接入实际 IdP 后验证。
+- SAML：完整链路已用真实签名断言跑通——SP metadata 注册到 IdP、`/saml/login` 302、IdP 用户名密码登录、签名 Assertion 到 `/saml/acs`、自动开户、`seafile_token` cookie、`/api/v1/auth/session` 识别用户；同时覆盖属性名大小写和 NameID 回退。

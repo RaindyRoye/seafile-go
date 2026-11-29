@@ -249,6 +249,9 @@ func loadOrCreateSPKey(cfg SAMLConfig) (*rsa.PrivateKey, *x509.Certificate, erro
 	if cfg.DataDir == "" {
 		return nil, nil, errors.New("SAML data directory is required to persist the SP key")
 	}
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		return nil, nil, err
+	}
 	keyPath := filepath.Join(cfg.DataDir, "saml-sp-key.pem")
 	certPath := filepath.Join(cfg.DataDir, "saml-sp-cert.pem")
 	if k, c, err := loadPEMFiles(keyPath, certPath); err == nil {
