@@ -106,6 +106,7 @@ internal/store          对象存储抽象 + local 实现（含批量落盘 rela
 internal/core           对象模型（file/dir/commit）、建树/改树、Range 读、导出、fsck
 internal/db             SQLite 元数据库（users/tokens/repos/repo_log）
 internal/auth           密码哈希、令牌、登录限流、输入校验
+internal/authn          本地注册、LDAP、SAML 身份到本地账号的统一认证
 internal/server         HTTP API（认证、库 CRUD、目录/文件、历史/恢复）
 internal/protocol        官方客户端协议：/api2 REST + /seafhttp 同步
 internal/web            内嵌单页前端（go:embed）
@@ -130,7 +131,9 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh / client-cl
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/auth/login` | 登录，返回 token（Bearer 或 cookie） |
+| GET | `/auth/session` | 探测现有 cookie/Bearer 会话，未登录也返回 200 |
+| POST | `/auth/login` | 登录，返回 token（Bearer 或 cookie；支持 LDAP） |
+| POST | `/auth/register` | 本地注册并直接登录（需 `--registration`） |
 | POST | `/auth/logout` | 注销当前 token |
 | GET | `/me` | 当前用户 |
 | GET | `/server-info` | 服务端能力/版本 |

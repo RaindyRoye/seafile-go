@@ -101,22 +101,12 @@ func (s *Server) handleAuthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := s.Meta.UserByEmail(strings.ToLower(username))
+	u, err := s.Auth.Authenticate(username, password)
 	if err != nil || u == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"non_field_errors": []string{"Unable to log in with provided credentials."},
 		})
 		return
-	}
-	newHash, perr := auth.CheckAndUpgrade(u.Passwd, password)
-	if perr != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"non_field_errors": []string{"Unable to log in with provided credentials."},
-		})
-		return
-	}
-	if newHash != "" {
-		_ = s.Meta.UpdatePassword(u.ID, newHash)
 	}
 
 	token, err := auth.NewOID()

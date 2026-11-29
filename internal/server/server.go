@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"seafile-go/internal/auth"
+	"seafile-go/internal/authn"
 	"seafile-go/internal/core"
 	"seafile-go/internal/db"
 	"seafile-go/internal/protocol"
@@ -30,6 +31,8 @@ type Server struct {
 	Assets http.Handler
 
 	limiter          *auth.Limiter
+	auth             *authn.Service
+	saml             *samlProvider
 	Sync             *protocol.Server
 	seadocKey        []byte
 	seadocURL        string
@@ -47,11 +50,22 @@ func New(meta *db.Store, obj *store.Local, assets http.Handler, log *slog.Logger
 	s := &Server{
 		Meta: meta, Obj: obj, Log: log, Assets: assets,
 		limiter: auth.NewLimiter(),
+		auth:    authn.New(meta, authn.Config{}),
 		locks:   map[string]*sync.Mutex{},
 	}
 	// the official-client protocol shares the same per-library write lock
 	s.Sync = protocol.New(meta, obj, log, s.repoLock)
 	return s
+}
+
+// SetAuthService installs the deployment's LDAP-aware authenticator on both
+// the web session layer and the official-client /api2 surface.
+func (s *Server) SetAuthService(a *authn.Service) {
+	if a == nil {
+		return
+	}
+	s.auth = a
+	s.Sync.SetAuthService(a)
 }
 
 // SetSeadocKey forwards the shared SeaDoc JWT secret to the protocol layer.
@@ -101,8 +115,11 @@ func (s *Server) Routes() http.Handler {
 
 	// protocol layer: /api2/* (seahub REST) and /seafhttp/* (sync)
 	s.Sync.Mount(mux)
+	s.mountSAML(mux)
 
+	mux.HandleFunc("GET /api/v1/auth/session", s.handleAuthSession)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/me", s.wrap(s.handleMe))
 	mux.HandleFunc("GET /api/v1/server-info", s.handleServerInfo)
@@ -316,12 +333,15 @@ func (s *Server) rootID(repoID, commitID string) (string, error) {
 
 func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":   "0.1.0-m1",
-		"product":   "seafile-go",
-		"features":  []string{"chunked-upload", "version-history", "webdav-off"},
-		"encrypted": false,
-		"wopi":      s.wopiURL != "",
-		"seadoc":    len(s.seadocKey) != 0,
+		"version":      "0.1.0-m1",
+		"product":      "seafile-go",
+		"features":     []string{"chunked-upload", "version-history", "webdav-off"},
+		"encrypted":    false,
+		"wopi":         s.wopiURL != "",
+		"seadoc":       len(s.seadocKey) != 0,
+		"registration": s.auth.SignupEnabled(),
+		"ldap":         s.auth.LDAPEnabled(),
+		"saml":         s.saml != nil,
 	})
 }
 
@@ -340,43 +360,92 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusTooManyRequests, "too many failed attempts, try again later")
 		return
 	}
-	u, err := s.Meta.UserByEmail(email)
+	u, err := s.auth.Authenticate(email, req.Password)
 	if err != nil || u == nil {
 		s.limiter.Fail(email)
+		// same message for every failure: do not leak which emails exist
 		fail(w, http.StatusUnauthorized, "email or password is incorrect")
 		return
-	}
-	// legacy official hashes verify here and are rewritten to bcrypt once
-	newHash, perr := auth.CheckAndUpgrade(u.Passwd, req.Password)
-	if perr != nil {
-		s.limiter.Fail(email)
-		// same message for both cases: do not leak which emails exist
-		fail(w, http.StatusUnauthorized, "email or password is incorrect")
-		return
-	}
-	if newHash != "" {
-		_ = s.Meta.UpdatePassword(u.ID, newHash)
 	}
 	s.limiter.Reset(email)
+	s.issueSession(w, r, u, http.StatusOK)
+}
 
+// handleRegister is the public local-signup endpoint. It is closed unless the
+// deployment explicitly enabled self-registration.
+// handleAuthSession is deliberately public and always 200: the login page can
+// ask whether a SAML/HttpOnly cookie already identifies a user without causing
+// a noisy 401 in the browser console.
+func (s *Server) handleAuthSession(w http.ResponseWriter, r *http.Request) {
+	tok := bearerToken(r)
+	if tok == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"user": nil})
+		return
+	}
+	u, err := s.Meta.TokenUser(tok)
+	if err != nil || u == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"user": nil})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": map[string]any{"id": u.ID, "email": u.Email, "name": u.Name},
+	})
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+		Name     string `json:"name"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	u, err := s.auth.Register(req.Email, req.Password, req.Name)
+	if err != nil {
+		switch {
+		case errors.Is(err, authn.ErrSignupDisabled):
+			fail(w, http.StatusForbidden, "local registration is disabled")
+		case errors.Is(err, authn.ErrUserExists):
+			fail(w, http.StatusConflict, "account already exists")
+		default:
+			fail(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	s.issueSession(w, r, u, http.StatusCreated)
+}
+
+// issueSession mints the DB-backed token and the browser cookie shared by
+// password login, registration and SAML SSO.
+func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u *db.User, code int) {
+	tok, ok := s.beginSession(w, r, u)
+	if !ok {
+		return
+	}
+	writeJSON(w, code, map[string]any{
+		"token": tok,
+		"user":  map[string]any{"id": u.ID, "email": u.Email, "name": u.Name},
+	})
+}
+
+func (s *Server) beginSession(w http.ResponseWriter, r *http.Request, u *db.User) (string, bool) {
 	tok, err := auth.NewToken()
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "could not create session")
-		return
+		return "", false
 	}
 	expires := time.Now().Add(auth.TokenTTL).Unix()
 	if err := s.Meta.CreateToken(tok, u.ID, r.UserAgent(), expires); err != nil {
 		fail(w, http.StatusInternalServerError, "could not create session")
-		return
+		return "", false
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: "seafile_token", Value: tok, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(auth.TokenTTL.Seconds()),
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"token": tok,
-		"user":  map[string]any{"id": u.ID, "email": u.Email, "name": u.Name},
-	})
+	return tok, true
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

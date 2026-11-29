@@ -37,6 +37,14 @@ input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--a
 #login label{display:block;margin:12px 0 6px;font-size:12px;color:var(--muted)}
 #login button{width:100%;margin-top:18px;padding:10px}
 #loginMsg{color:var(--danger);font-size:13px;min-height:18px;margin-top:10px}
+#login .authAlt{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+#login .authAlt button,#login .authAlt a{flex:1;margin:0;padding:8px 10px;text-align:center;text-decoration:none;
+  border:1px solid var(--line);border-radius:6px;color:var(--text);font-size:13px;background:var(--panel)}
+#login .authAlt button:hover,#login .authAlt a:hover{border-color:var(--accent);color:var(--accent)}
+#authHint{color:var(--muted);font-size:12px;margin-top:10px;text-align:center}
+#registerForm{display:none}
+#registerBack{background:none;border:0;color:var(--muted);margin-top:10px;font-size:12px;padding:0}
+#registerBack:hover{color:var(--accent)}
 
 /* shell */
 #app{display:none;height:100vh;grid-template-columns:250px 1fr}
@@ -179,12 +187,30 @@ tbody tr:hover td.act{opacity:1}
   <form id="loginForm" autocomplete="on">
     <h1>Seafile Go</h1>
     <p>用 Go 重写的 Seafile 服务端</p>
-    <label for="email">邮箱</label>
-    <input id="email" type="email" autocomplete="username" required>
+    <label for="email">邮箱 / LDAP 账号</label>
+    <input id="email" type="text" autocomplete="username" required>
     <label for="password">密码</label>
     <input id="password" type="password" autocomplete="current-password" required>
     <button class="primary" type="submit">登录</button>
     <div id="loginMsg"></div>
+    <div class="authAlt">
+      <button type="button" id="showRegister" style="display:none">注册本地账号</button>
+      <a id="ssoLogin" href="/saml/login" style="display:none">SAML 单点登录</a>
+    </div>
+    <div id="authHint"></div>
+  </form>
+  <form id="registerForm" autocomplete="on">
+    <h1>注册账号</h1>
+    <p>创建一个本地 Seafile 账号</p>
+    <label for="regName">姓名</label>
+    <input id="regName" type="text" autocomplete="name" placeholder="可选">
+    <label for="regEmail">邮箱</label>
+    <input id="regEmail" type="email" autocomplete="username" required>
+    <label for="regPassword">密码</label>
+    <input id="regPassword" type="password" autocomplete="new-password" required>
+    <button class="primary" type="submit">注册并登录</button>
+    <div id="regMsg"></div>
+    <button type="button" id="registerBack">← 返回登录</button>
   </form>
 </div>
 
@@ -315,30 +341,83 @@ function logout(callApi = true) {
   localStorage.removeItem('sf_token');
   $('#app').classList.remove('on');
   $('#login').style.display = 'flex';
+  $('#loginForm').style.display = 'block';
+  $('#registerForm').style.display = 'none';
+  loadAuthOptions();
 }
 
-$('#logout').addEventListener('click', () => logout(true));
+$('#logout').addEventListener('click', () => {
+  const sso = !!(state.info && state.info.saml);
+  logout(true);
+  if (sso) location.href = '/saml/logout';
+});
 
 // ---------- boot ----------
-async function boot() {
+async function loadAuthOptions() {
   try {
-    if (state.token) {
-      if (!state.user) state.user = await api('/me');
-      const info = await api('/server-info');
-      state.info = info;
-      $('#verLabel').textContent = info.version;
-      $('#who').textContent = (state.user.name || state.user.email);
-      $('#login').style.display = 'none';
-      $('#app').classList.add('on');
-      await loadRepos();
-      return;
-    }
-  } catch (err) {
-    // token invalid
-  }
-  $('#login').style.display = 'flex';
+    const res = await fetch('/api/v1/server-info');
+    const info = await res.json();
+    state.info = info;
+    $('#showRegister').style.display = info.registration ? '' : 'none';
+    $('#ssoLogin').style.display = info.saml ? '' : 'none';
+    $('#authHint').textContent = info.ldap ? '已启用 LDAP：可直接用目录账号登录' : '';
+  } catch (err) { /* the login form still works */ }
 }
-if (!state.token) { boot(); } else { boot(); }
+
+async function boot() {
+  // The SAML ACS only leaves an HttpOnly cookie, so even without a localStorage
+  // token a valid cookie must be allowed to open the app.
+  try {
+    const sess = await (await fetch('/api/v1/auth/session')).json();
+    if (!sess.user) throw new Error('no session');
+    state.user = sess.user;
+    const info = await api('/server-info');
+    state.info = info;
+    $('#verLabel').textContent = info.version;
+    $('#who').textContent = (state.user.name || state.user.email);
+    $('#login').style.display = 'none';
+    $('#loginForm').style.display = 'block';
+    $('#registerForm').style.display = 'none';
+    $('#app').classList.add('on');
+    await loadRepos();
+    return;
+  } catch (err) {
+    state.token = '';
+    state.user = null;
+    localStorage.removeItem('sf_token');
+  }
+  $('#app').classList.remove('on');
+  $('#login').style.display = 'flex';
+  await loadAuthOptions();
+}
+
+$('#showRegister').addEventListener('click', () => {
+  $('#loginForm').style.display = 'none';
+  $('#registerForm').style.display = 'block';
+});
+$('#registerBack').addEventListener('click', () => {
+  $('#registerForm').style.display = 'none';
+  $('#loginForm').style.display = 'block';
+});
+$('#registerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#regMsg').textContent = '';
+  try {
+    const r = await fetch('/api/v1/auth/register', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ email: $('#regEmail').value.trim(), password: $('#regPassword').value, name: $('#regName').value.trim() })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || '注册失败');
+    state.token = j.token;
+    state.user = j.user;
+    localStorage.setItem('sf_token', j.token);
+    boot();
+  } catch (err) { $('#regMsg').textContent = err.message; }
+});
+
+boot();
 
 // ---------- repos ----------
 const ICON_DIR = '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2h4l1.3 1.6h6.9v7.4a.7.7 0 0 1-.7.7H2.5a.7.7 0 0 1-.7-.7V4.9a.7.7 0 0 1 .7-.7z"/></svg>';
@@ -356,7 +435,11 @@ async function loadRepos(autoOpen = true) {
   box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
   if (state.view === 'groups' || state.view === 'group') return;
   if (!autoOpen) return;
-  if (!state.repo && state.repos.length) await openRepo(state.repos[0].id);
+  if (!state.repo && !state.repos.length) {
+    state.path = '/';
+    clearView();
+    $('#bar').style.display = 'none';
+  } else if (!state.repo && state.repos.length) await openRepo(state.repos[0].id);
   else if (state.repo) {
     const cur = state.repos.find(x => x.id === state.repo.id);
     if (cur) { state.repo = cur; markActive(); }
