@@ -136,8 +136,11 @@ scheme+host+port，不匹配就拒绝加载。
 - 实测 `--wopi-url`（公网编辑器）与 `--wopi-discovery-url http://127.0.0.1:19001`
   分离：discovery 走本地，`wopi_src` 用 `--public-url http://192.168.1.50:18082`，
   `editor_url` 同时带正确的公网 `WOPISrc`。
-- **未做**：真实 Collabora/ONLYOFFICE 容器联调（当前 VM 无容器运行时）。协议层
-  已按规范覆盖编辑器实际调用的端点，但 discovery/反代/`aliasgroup` 需在部署环境验证。
+- **真实 Collabora 联调（2026-11-29，szsys）**：`collabora/code:latest`（26.04.6.2）用
+  `--network host` 运行，nginx 8443 反代。浏览器打开
+  `https://<host>:8443/seafile/`，点“在线编辑”能加载 Writer 画布；在文档末尾输入
+  `WOPI-LIVE-MARK-8443` 后 Ctrl+S，服务端产生 `Updated "wopi-live.docx" via WOPI.`
+  提交；下载回的 docx 含该标记，官方 seaf-cli 重新同步也能读到。
 
 ## 已知限制
 
@@ -146,3 +149,65 @@ scheme+host+port，不匹配就拒绝加载。
 - 锁在内存，单节点；多节点需外置锁。
 - 加密仓库只读打开（避免在编辑器侧解密）。
 - 没有做 WOPI 的 `X-WOPI-Proof`（旧版 Office 校验）；Collabora/ONLYOFFICE 不需要。
+
+## 生产反代示例（8443 + Collabora 容器）
+
+当编辑器容器和 seafile 同机时，推荐：Collabora 用 `--network host`，nginx 用独立端口
+终止 TLS，浏览器只访问这个端口。
+
+```nginx
+server {
+    listen 8443 ssl;
+    server_name files.example.com;
+    ssl_certificate     /path/fullchain.cer;
+    ssl_certificate_key /path/key;
+
+    client_max_body_size 0;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Port 8443;
+    proxy_set_header X-Forwarded-Proto https;
+
+    location = / { return 302 /seafile/; }
+
+    location /seafile/ { proxy_pass http://127.0.0.1:18082/; }
+
+    location ~ ^/(api|api2|api3|seafhttp|wopi|f|d|s)(/|$) {
+        proxy_pass http://127.0.0.1:18082;
+        proxy_buffering off;
+    }
+
+    location ~ ^/(browser|cool|hosting|loleaflet)(/|$) {
+        proxy_pass http://127.0.0.1:9980;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Port 8443;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+    }
+}
+```
+
+启动参数：
+
+```bash
+--wopi-url https://files.example.com:8443 \
+--wopi-discovery-url http://127.0.0.1:9980 \
+--public-url http://127.0.0.1:18082
+```
+
+- `--wopi-url` 是浏览器看到的编辑器地址，也用于把 discovery 里的 `127.0.0.1` 改写成公网地址。
+- `--public-url` 是 Collabora 容器访问 `wopi_src` 的地址；`network host` 下就是本机 seafile。
+- `aliasgroup1` 必须等于 `--public-url` 的 origin，例如 `http://127.0.0.1:18082`。
+
+两个实际踩过的坑：
+
+1. 新版 CODE discovery 是 `wopi-discovery/net-zone/app/action`，不是 `discovery/netzone/action`。
+2. 新版 `urlsrc` 形如 `.../cool.html?`，**不带** `<WOPISrc>` 占位符，host 必须自己补
+   `WOPISrc=<encoded>` 和 `access_token`，否则编辑器拿不到文档地址。
+
+反代必须同时传 `Host`、`X-Forwarded-Host`、`X-Forwarded-Port`、`X-Forwarded-Proto`，
+否则 `cool.html` 会把 WebSocket 地址写成 `wss://127.0.0.1:9980`，浏览器直接连不上。

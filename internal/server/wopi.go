@@ -17,14 +17,6 @@ import (
 	"seafile-go/internal/db"
 )
 
-type wopiDiscovery struct {
-	XMLName xml.Name `xml:"discovery"`
-	Actions []struct {
-		Name   string `xml:"name,attr"`
-		URLSrc string `xml:"urlsrc,attr"`
-	} `xml:"netzone>action"`
-}
-
 var (
 	discoveryMu    sync.Mutex
 	discoveryCache string
@@ -52,15 +44,34 @@ func (s *Server) wopiEditorURL(wopiSrc, token string) string {
 		tpl = base + "/browser/dist/cool.html?WOPISrc=<WOPISrc>"
 	}
 	tpl = strings.ReplaceAll(tpl, "&amp;", "&")
-	u := strings.ReplaceAll(tpl, "<WOPISrc>", url.QueryEscape(wopiSrc))
-	if strings.Contains(u, "access_token=") {
-		return u
+	// discovery fetched over loopback advertises 127.0.0.1; rewrite its origin to
+	// the public editor URL the browser actually loads.
+	if base, err := url.Parse(s.wopiURL); err == nil {
+		if u, err := url.Parse(tpl); err == nil && base.Host != "" {
+			u.Scheme = base.Scheme
+			u.Host = base.Host
+			if base.Path != "" && base.Path != "/" {
+				u.Path = strings.TrimRight(base.Path, "/") + u.Path
+			}
+			tpl = u.String()
+		}
 	}
-	sep := "&"
-	if !strings.Contains(u, "?") {
-		sep = "?"
+	// modern CODE discovery ends in "cool.html?" with no placeholder: the host
+	// has to append both WOPISrc and the token itself.
+	raw := strings.ReplaceAll(tpl, "<WOPISrc>", url.QueryEscape(wopiSrc))
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
 	}
-	return u + sep + "access_token=" + url.QueryEscape(token)
+	q := u.Query()
+	if q.Get("WOPISrc") == "" {
+		q.Set("WOPISrc", wopiSrc)
+	}
+	if q.Get("access_token") == "" {
+		q.Set("access_token", token)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func fetchWopiURISrc(base, action string) (string, error) {
@@ -73,17 +84,30 @@ func fetchWopiURISrc(base, action string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", io.ErrUnexpectedEOF
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	var d wopiDiscovery
-	if err := xml.Unmarshal(body, &d); err != nil {
-		return "", err
-	}
-	for _, a := range d.Actions {
-		if strings.EqualFold(a.Name, action) && a.URLSrc != "" {
-			return a.URLSrc, nil
+	dec := xml.NewDecoder(io.LimitReader(resp.Body, 1<<20))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "action" {
+			continue
+		}
+		var name, urlsrc string
+		for _, a := range se.Attr {
+			switch a.Name.Local {
+			case "name":
+				name = a.Value
+			case "urlsrc":
+				urlsrc = a.Value
+			}
+		}
+		if strings.EqualFold(name, action) && urlsrc != "" {
+			return urlsrc, nil
 		}
 	}
 	return "", io.ErrUnexpectedEOF
