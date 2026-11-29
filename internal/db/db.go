@@ -212,6 +212,11 @@ type Repo struct {
 	Files     int64  `json:"files"`
 	Encrypted bool   `json:"encrypted"`
 
+	// GroupID marks a group-owned library: the group, not a user, is the
+	// owner, and GroupPerm is the permission every member gets.
+	GroupID   string `json:"group_id,omitempty"`
+	GroupPerm string `json:"group_permission,omitempty"`
+
 	// filled in for listings: the caller's rights on this library. The owner
 	// and admins always see "rw"; a share can downgrade the viewer to "r".
 	Perm      string `json:"permission"`
@@ -224,9 +229,13 @@ type Repo struct {
 
 // CreateRepo inserts a library.
 func (s *Store) CreateRepo(r *Repo) error {
-	_, err := s.db.Exec(`INSERT INTO repos(id,owner,name,desc,head,ctime,mtime,size,files,encrypted)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.Owner, r.Name, r.Desc, r.Head, r.CTime, r.MTime, r.Size, r.Files, boolInt(r.Encrypted))
+	if r.GroupID != "" && r.GroupPerm != PermRO {
+		r.GroupPerm = PermRW
+	}
+	_, err := s.db.Exec(`INSERT INTO repos(id,owner,name,desc,head,ctime,mtime,size,files,encrypted,group_id,group_perm)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.Owner, r.Name, r.Desc, r.Head, r.CTime, r.MTime, r.Size, r.Files,
+		boolInt(r.Encrypted), r.GroupID, r.GroupPerm)
 	return err
 }
 
@@ -236,7 +245,7 @@ func (s *Store) CreateRepo(r *Repo) error {
 // RepoPerm before writing; a shared read-only library is still returned here so
 // that browsing and downloading work.
 func (s *Store) RepoByID(id, userID string, isAdmin bool) (*Repo, error) {
-	row := s.db.QueryRow(`SELECT id,owner,name,desc,head,ctime,mtime,size,files,encrypted FROM repos WHERE id=?`, id)
+	row := s.db.QueryRow(`SELECT id,owner,name,desc,head,ctime,mtime,size,files,encrypted,group_id,group_perm FROM repos WHERE id=?`, id)
 	r, err := scanRepo(row)
 	if err != nil {
 		return nil, err
@@ -250,6 +259,8 @@ func (s *Store) RepoByID(id, userID string, isAdmin bool) (*Repo, error) {
 	}
 	r.Perm = perm
 	switch {
+	case r.GroupID != "":
+		r.ShareType = "s-group"
 	case r.Owner == userID:
 		r.ShareType = "personal"
 	case perm != "":
@@ -262,25 +273,28 @@ func (s *Store) RepoByID(id, userID string, isAdmin bool) (*Repo, error) {
 // ListRepos returns every library the caller can reach: owned ones plus those
 // shared to them directly or through a group. Perm carries the effective right.
 func (s *Store) ListRepos(userID string, isAdmin bool) ([]*Repo, error) {
-	const cols = `id,owner,name,desc,head,ctime,mtime,size,files,encrypted`
+	const cols = `r.id,r.owner,r.name,r.desc,r.head,r.ctime,r.mtime,r.size,r.files,r.encrypted,r.group_id,r.group_perm`
 	var rows *sql.Rows
 	var err error
 	if isAdmin {
-		rows, err = s.db.Query(`SELECT ` + cols + ` FROM repos ORDER BY mtime DESC`)
+		rows, err = s.db.Query(`SELECT ` + cols + ` FROM repos r ORDER BY r.mtime DESC`)
 	} else {
-		// one query, so a library shared twice cannot appear twice; the CASE
-		// keeps the strongest grant
+		// One query, so a library reachable both by a group share and by
+		// group ownership cannot appear twice. The CASE keeps the strongest
+		// grant: own > group-owned permission > direct/group share.
 		rows, err = s.db.Query(`SELECT `+cols+`,
-			CASE WHEN owner = ? THEN 'rw'
-			     ELSE COALESCE((SELECT CASE MAX(CASE s.permission WHEN 'rw' THEN 3 ELSE 1 END)
+			CASE WHEN r.owner = ? THEN 'rw'
+			     WHEN r.group_id <> '' AND r.group_id IN
+			         (SELECT m.group_id FROM group_members m WHERE m.user_id = ?) THEN r.group_perm
+			     ELSE COALESCE((SELECT CASE MAX(CASE sh.permission WHEN 'rw' THEN 3 ELSE 1 END)
 			             WHEN 3 THEN 'rw' WHEN 1 THEN 'r' END
-			         FROM repo_shares s
-			         WHERE s.repo_id = repos.id AND (
-			             (s.share_type='user' AND s.target_id = ?) OR
-			             (s.share_type='group' AND s.target_id IN
+			         FROM repo_shares sh
+			         WHERE sh.repo_id = r.id AND (
+			             (sh.share_type='user' AND sh.target_id = ?) OR
+			             (sh.share_type='group' AND sh.target_id IN
 			                 (SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))), '')
 			END AS perm
-			FROM repos ORDER BY mtime DESC`, userID, userID, userID)
+			FROM repos r ORDER BY r.mtime DESC`, userID, userID, userID, userID)
 	}
 	if err != nil {
 		return nil, err
@@ -290,27 +304,32 @@ func (s *Store) ListRepos(userID string, isAdmin bool) ([]*Repo, error) {
 	for rows.Next() {
 		r := &Repo{}
 		var enc int
+		var perm string
 		if isAdmin {
-			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc); err != nil {
+			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime,
+				&r.Size, &r.Files, &enc, &r.GroupID, &r.GroupPerm); err != nil {
 				return nil, err
 			}
-			r.Perm, r.ShareType = "rw", "personal"
+			r.Perm = PermRW
 		} else {
-			var perm string
-			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc, &perm); err != nil {
+			if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime,
+				&r.Size, &r.Files, &enc, &r.GroupID, &r.GroupPerm, &perm); err != nil {
 				return nil, err
 			}
 			if perm == "" {
 				continue
 			}
 			r.Perm = perm
-			if r.Owner == userID {
-				r.ShareType = "personal"
-			} else {
-				r.ShareType = "shared"
-			}
 		}
 		r.Encrypted = enc != 0
+		switch {
+		case r.GroupID != "":
+			r.ShareType = "s-group"
+		case r.Owner == userID:
+			r.ShareType = "personal"
+		default:
+			r.ShareType = "shared"
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -358,7 +377,8 @@ func (s *Store) DeleteRepo(repoID, owner string) error {
 func scanRepo(row *sql.Row) (*Repo, error) {
 	r := &Repo{}
 	var enc int
-	if err := row.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc); err != nil {
+	if err := row.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc,
+		&r.GroupID, &r.GroupPerm); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNoRows
 		}

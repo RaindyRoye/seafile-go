@@ -8,6 +8,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -61,7 +62,7 @@ func (s *Server) groupInfo(g *db.Group, withRepos bool) any {
 	info := officialGroup{
 		ID: g.Seq, ParentGroupID: g.ParentGroupID, Name: g.Name,
 		Owner: s.groupOwnerEmail(g), CreatedAt: isoTime(g.CTime),
-		Admins: s.groupAdmins(g), QuotaUsage: 0,
+		Admins: s.groupAdmins(g), QuotaUsage: s.groupQuotaUsage(g),
 	}
 	if withRepos {
 		repos, _ := s.Meta.GroupRepos(g.ID)
@@ -72,6 +73,22 @@ func (s *Server) groupInfo(g *db.Group, withRepos bool) any {
 		info.Repos = list
 	}
 	return info
+}
+
+func (s *Server) groupQuotaUsage(g *db.Group) int64 {
+	repos, err := s.Meta.GroupOwnedRepos(g.ID)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, r := range repos {
+		total += r.Size
+	}
+	return total
+}
+
+func groupOwnerPseudo(g *db.Group) string {
+	return fmt.Sprintf("%d@seafile_group", g.Seq)
 }
 
 func groupMemberInfo(m *db.GroupMember) map[string]any {
@@ -665,12 +682,216 @@ func (s *Server) handleOfficialGroupRemoveRepo(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
-// handleUnsupportedGroupOwnedLibraries keeps the client from receiving the
-// HTML index for a route this build does not implement. Bookkeeping libraries
-// owned by a group need a group pseudo-owner in the repo model, which is not
-// part of this milestone.
+// ---- group-owned libraries ----------------------------------------------
+
 func (s *Server) handleGroupOwnedLibraries(w http.ResponseWriter, r *http.Request, u *db.User) {
-	fail(w, http.StatusNotImplemented, "Group-owned libraries are not supported by this server yet.")
+	g, ok := s.groupForRequest(w, r)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodGet {
+		if view, _ := s.canViewGroup(g, u); !view {
+			fail(w, http.StatusForbidden, "Permission denied.")
+			return
+		}
+		repos, err := s.Meta.GroupOwnedRepos(g.ID)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		out := make([]any, 0, len(repos))
+		for _, repo := range repos {
+			out = append(out, s.groupRepoInfo(&db.GroupRepo{
+				Repo: *repo, OwnerEmail: repo.Owner, OwnerName: g.Name, GroupName: g.Name,
+			}))
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+
+	manage, _ := s.canManageGroup(g, u)
+	if !manage {
+		fail(w, http.StatusForbidden, "Permission denied.")
+		return
+	}
+	var req struct {
+		Name       string `json:"name"`
+		RepoName   string `json:"repo_name"`
+		Permission string `json:"permission"`
+		Passwd     string `json:"passwd"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, "name invalid.")
+		return
+	}
+	if req.Passwd != "" {
+		fail(w, http.StatusForbidden, "Encrypted group-owned libraries are not supported.")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = strings.TrimSpace(req.RepoName)
+	}
+	if name == "" || len([]rune(name)) > 128 || strings.ContainsAny(name, "/\\") {
+		fail(w, http.StatusBadRequest, "name invalid.")
+		return
+	}
+	perm := req.Permission
+	if perm == "" {
+		perm = db.PermRW
+	}
+	if perm != db.PermRO && perm != db.PermRW {
+		fail(w, http.StatusBadRequest, "permission invalid.")
+		return
+	}
+
+	id, err := auth.NewUUID()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	now := time.Now().Unix()
+	owner := groupOwnerPseudo(g)
+	repo := &db.Repo{
+		ID: id, Owner: owner, Name: name, CTime: now, MTime: now,
+		GroupID: g.ID, GroupPerm: perm,
+	}
+	if err := s.Meta.CreateRepo(repo); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			fail(w, http.StatusBadRequest, "Library name already exists.")
+			return
+		}
+		fail(w, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	commitID, err := s.commitTree(repo, u, core.EmptyID, "Created library")
+	if err != nil {
+		_ = s.Meta.DeleteGroupRepo(repo.ID, g.ID)
+		fail(w, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	repo.Head = commitID
+	repo.Perm = perm
+	writeJSON(w, http.StatusOK, s.groupRepoInfo(&db.GroupRepo{
+		Repo: *repo, OwnerEmail: owner, OwnerName: g.Name, GroupName: g.Name,
+	}))
+}
+
+func (s *Server) groupOwnedRepo(w http.ResponseWriter, r *http.Request, g *db.Group) (*db.Repo, bool) {
+	id := r.PathValue("repo_id")
+	repo, err := s.Meta.RepoByID(id, g.Creator, false)
+	if err != nil || repo.GroupID != g.ID {
+		fail(w, http.StatusNotFound, "Library not found.")
+		return nil, false
+	}
+	return repo, true
+}
+
+func (s *Server) handleGroupOwnedLibraryUpdate(w http.ResponseWriter, r *http.Request, u *db.User) {
+	g, ok := s.groupForRequest(w, r)
+	if !ok {
+		return
+	}
+	manage, _ := s.canManageGroup(g, u)
+	if !manage {
+		fail(w, http.StatusForbidden, "Permission denied.")
+		return
+	}
+	repo, ok := s.groupOwnedRepo(w, r, g)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		fail(w, http.StatusBadRequest, "name invalid.")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len([]rune(name)) > 128 || strings.ContainsAny(name, "/\\") {
+		fail(w, http.StatusBadRequest, "name invalid.")
+		return
+	}
+	if err := s.Meta.RenameGroupRepo(repo.ID, g.ID, name, time.Now().Unix()); err != nil {
+		fail(w, http.StatusBadRequest, "Library name already exists.")
+		return
+	}
+	repo.Name = name
+	repo.Perm = repo.GroupPerm
+	writeJSON(w, http.StatusOK, s.groupRepoInfo(&db.GroupRepo{
+		Repo: *repo, OwnerEmail: repo.Owner, OwnerName: g.Name, GroupName: g.Name,
+	}))
+}
+
+func (s *Server) handleGroupOwnedLibraryDelete(w http.ResponseWriter, r *http.Request, u *db.User) {
+	g, ok := s.groupForRequest(w, r)
+	if !ok {
+		return
+	}
+	manage, _ := s.canManageGroup(g, u)
+	if !manage {
+		fail(w, http.StatusForbidden, "Permission denied.")
+		return
+	}
+	repo, ok := s.groupOwnedRepo(w, r, g)
+	if !ok {
+		return
+	}
+	if err := s.Meta.DeleteGroupRepo(repo.ID, g.ID); err != nil {
+		fail(w, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+func (s *Server) handleGroupOwnedLibraryTransfer(w http.ResponseWriter, r *http.Request, u *db.User) {
+	g, ok := s.groupForRequest(w, r)
+	if !ok {
+		return
+	}
+	manage, _ := s.canManageGroup(g, u)
+	if !manage {
+		fail(w, http.StatusForbidden, "Permission denied.")
+		return
+	}
+	repo, ok := s.groupOwnedRepo(w, r, g)
+	if !ok {
+		return
+	}
+	var req struct {
+		Email   string `json:"email"`
+		Reshare bool   `json:"reshare"`
+	}
+	if err := readJSON(r, &req); err != nil || strings.TrimSpace(req.Email) == "" {
+		fail(w, http.StatusBadRequest, "Email invalid")
+		return
+	}
+	if strings.Contains(req.Email, "@seafile_group") {
+		fail(w, http.StatusBadRequest, "Transferring to another group is not supported.")
+		return
+	}
+	newOwner, err := s.Meta.UserByEmail(strings.ToLower(strings.TrimSpace(req.Email)))
+	if err != nil {
+		fail(w, http.StatusNotFound, "User "+req.Email+" not found")
+		return
+	}
+	oldPerm := repo.GroupPerm
+	if err := s.Meta.TransferGroupRepo(repo.ID, g.ID, newOwner.ID); err != nil {
+		fail(w, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	if req.Reshare {
+		_ = s.Meta.UpsertShare(&db.Share{RepoID: repo.ID, ShareType: "group", TargetID: g.ID,
+			Permission: oldPerm, CTime: time.Now().Unix()})
+	}
+	repo.Owner = newOwner.ID
+	repo.GroupID = ""
+	repo.GroupPerm = ""
+	repo.Perm = db.PermRW
+	writeJSON(w, http.StatusOK, s.groupRepoInfo(&db.GroupRepo{
+		Repo: *repo, OwnerEmail: newOwner.Email, OwnerName: newOwner.Name,
+	}))
 }
 
 func apiNotFound(w http.ResponseWriter, r *http.Request) {

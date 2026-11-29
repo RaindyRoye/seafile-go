@@ -182,10 +182,16 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v2.1/all-groups/{$}", s.wrap(s.handleAllGroups))
 	mux.HandleFunc("GET /api/v2.1/shareable-groups", s.wrap(s.handleShareableGroups))
 	mux.HandleFunc("GET /api/v2.1/shareable-groups/{$}", s.wrap(s.handleShareableGroups))
-	mux.HandleFunc("GET /api/v2.1/groups/{gid}/group-owned-libraries", s.wrap(s.handleGroupOwnedLibraries))
-	mux.HandleFunc("GET /api/v2.1/groups/{gid}/group-owned-libraries/{$}", s.wrap(s.handleGroupOwnedLibraries))
-	mux.HandleFunc("POST /api/v2.1/groups/{gid}/group-owned-libraries", s.wrap(s.handleGroupOwnedLibraries))
-	mux.HandleFunc("POST /api/v2.1/groups/{gid}/group-owned-libraries/{$}", s.wrap(s.handleGroupOwnedLibraries))
+	for _, method := range []string{"GET", "POST"} {
+		mux.HandleFunc(method+" /api/v2.1/groups/{gid}/group-owned-libraries", s.wrap(s.handleGroupOwnedLibraries))
+		mux.HandleFunc(method+" /api/v2.1/groups/{gid}/group-owned-libraries/{$}", s.wrap(s.handleGroupOwnedLibraries))
+	}
+	mux.HandleFunc("PUT /api/v2.1/groups/{gid}/group-owned-libraries/{repo_id}", s.wrap(s.handleGroupOwnedLibraryUpdate))
+	mux.HandleFunc("PUT /api/v2.1/groups/{gid}/group-owned-libraries/{repo_id}/{$}", s.wrap(s.handleGroupOwnedLibraryUpdate))
+	mux.HandleFunc("DELETE /api/v2.1/groups/{gid}/group-owned-libraries/{repo_id}", s.wrap(s.handleGroupOwnedLibraryDelete))
+	mux.HandleFunc("DELETE /api/v2.1/groups/{gid}/group-owned-libraries/{repo_id}/{$}", s.wrap(s.handleGroupOwnedLibraryDelete))
+	mux.HandleFunc("PUT /api/v2.1/groups/{gid}/group-owned-libraries/{repo_id}/transfer", s.wrap(s.handleGroupOwnedLibraryTransfer))
+	mux.HandleFunc("PUT /api/v2.1/groups/{gid}/group-owned-libraries/{repo_id}/transfer/{$}", s.wrap(s.handleGroupOwnedLibraryTransfer))
 
 	// Unknown API paths must be JSON 404s, not the web UI's HTML index.
 	mux.HandleFunc("/api2/", apiNotFound)

@@ -38,8 +38,9 @@ type Share struct {
 // RepoPerm resolves the strongest permission a caller has on a library.
 // "" means no access; ErrNoRepo is left to the caller to translate into 404.
 func (s *Store) RepoPerm(repoID, userID string, isAdmin bool) (string, error) {
-	var owner string
-	err := s.db.QueryRow(`SELECT owner FROM repos WHERE id = ?`, repoID).Scan(&owner)
+	var owner, groupID, ownedPerm string
+	err := s.db.QueryRow(`SELECT owner, group_id, group_perm FROM repos WHERE id = ?`, repoID).
+		Scan(&owner, &groupID, &ownedPerm)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoRepo
 	}
@@ -48,6 +49,20 @@ func (s *Store) RepoPerm(repoID, userID string, isAdmin bool) (string, error) {
 	}
 	if owner == userID || isAdmin {
 		return PermRW, nil
+	}
+	// A group-owned library grants its configured permission to every group
+	// member; no repo_shares row is involved.
+	if groupID != "" {
+		member, err := s.IsGroupMember(groupID, userID)
+		if err != nil {
+			return "", err
+		}
+		if member {
+			if ownedPerm == PermRO {
+				return PermRO, nil
+			}
+			return PermRW, nil
+		}
 	}
 
 	var perm sql.NullString
@@ -280,6 +295,8 @@ func (s *Store) DeleteGroup(id string) error {
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
+		`DELETE FROM repo_log WHERE repo_id IN (SELECT id FROM repos WHERE group_id = ?)`,
+		`DELETE FROM repos WHERE group_id = ?`,
 		`DELETE FROM repo_shares WHERE share_type = 'group' AND target_id = ?`,
 		`DELETE FROM group_members WHERE group_id = ?`,
 		`DELETE FROM groups WHERE id = ?`,
@@ -399,21 +416,26 @@ func (s *Store) GroupMemberByUserID(groupID, userID string) (*GroupMember, error
 	return m, nil
 }
 
-// GroupRepo is a library shared with a group.
+// GroupRepo is a library reachable through a group, either because the group
+// itself owns it or because a user shared it to the group.
 type GroupRepo struct {
 	Repo
 	OwnerEmail string `json:"owner_email"`
 	OwnerName  string `json:"owner_name"`
+	GroupName  string `json:"group_name,omitempty"`
 }
 
-// GroupRepos lists every library shared to a group, newest first.
+// GroupRepos lists group-owned and group-shared libraries, newest first.
 func (s *Store) GroupRepos(groupID string) ([]*GroupRepo, error) {
 	rows, err := s.db.Query(`SELECT r.id, r.owner, r.name, r.desc, r.head, r.ctime, r.mtime,
-			r.size, r.files, r.encrypted, s.permission, COALESCE(u.email,''), COALESCE(u.name,'')
+			r.size, r.files, r.encrypted, r.group_id, r.group_perm,
+			COALESCE(sh.permission, r.group_perm), COALESCE(u.email,''), COALESCE(u.name,''), COALESCE(g.name,'')
 		FROM repos r
-		JOIN repo_shares s ON s.repo_id = r.id AND s.share_type = 'group' AND s.target_id = ?
+		LEFT JOIN repo_shares sh ON sh.repo_id = r.id AND sh.share_type = 'group' AND sh.target_id = ?
 		LEFT JOIN users u ON u.id = r.owner
-		ORDER BY r.mtime DESC`, groupID)
+		LEFT JOIN groups g ON g.id = r.group_id
+		WHERE (r.group_id = ? AND r.group_id <> '') OR sh.repo_id IS NOT NULL
+		ORDER BY r.mtime DESC`, groupID, groupID)
 	if err != nil {
 		return nil, err
 	}
@@ -423,12 +445,92 @@ func (s *Store) GroupRepos(groupID string) ([]*GroupRepo, error) {
 		gr := &GroupRepo{}
 		var enc int
 		if err := rows.Scan(&gr.ID, &gr.Owner, &gr.Name, &gr.Desc, &gr.Head, &gr.CTime, &gr.MTime,
-			&gr.Size, &gr.Files, &enc, &gr.Perm, &gr.OwnerEmail, &gr.OwnerName); err != nil {
+			&gr.Size, &gr.Files, &enc, &gr.GroupID, &gr.GroupPerm, &gr.Perm,
+			&gr.OwnerEmail, &gr.OwnerName, &gr.GroupName); err != nil {
 			return nil, err
 		}
 		gr.Encrypted = enc != 0
 		gr.ShareType = "s-group"
+		if gr.GroupID != "" {
+			gr.OwnerName = gr.GroupName
+			if gr.OwnerEmail == "" {
+				gr.OwnerEmail = gr.Owner
+			}
+		}
 		out = append(out, gr)
 	}
 	return out, rows.Err()
+}
+
+// GroupOwnedRepos lists only libraries owned by the group.
+func (s *Store) GroupOwnedRepos(groupID string) ([]*Repo, error) {
+	rows, err := s.db.Query(`SELECT id, owner, name, desc, head, ctime, mtime, size, files,
+			encrypted, group_id, group_perm
+		FROM repos WHERE group_id = ? ORDER BY mtime DESC`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Repo{}
+	for rows.Next() {
+		r := &Repo{}
+		var enc int
+		if err := rows.Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime,
+			&r.Size, &r.Files, &enc, &r.GroupID, &r.GroupPerm); err != nil {
+			return nil, err
+		}
+		r.Encrypted = enc != 0
+		r.Perm = r.GroupPerm
+		r.ShareType = "s-group"
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RenameGroupRepo(repoID, groupID, name string, mtime int64) error {
+	res, err := s.db.Exec(`UPDATE repos SET name = ?, mtime = ? WHERE id = ? AND group_id = ?`,
+		name, mtime, repoID, groupID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoRepo
+	}
+	return nil
+}
+
+func (s *Store) DeleteGroupRepo(repoID, groupID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`DELETE FROM repos WHERE id = ? AND group_id = ?`, repoID, groupID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoRepo
+	}
+	if _, err := tx.Exec(`DELETE FROM repo_log WHERE repo_id = ?`, repoID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM repo_shares WHERE repo_id = ?`, repoID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// TransferGroupRepo moves ownership to a user. The group loses its implicit
+// grant; callers may add an explicit share back when "reshare" was requested.
+func (s *Store) TransferGroupRepo(repoID, groupID, ownerID string) error {
+	res, err := s.db.Exec(`UPDATE repos SET owner = ?, group_id = '', group_perm = '',
+		mtime = ? WHERE id = ? AND group_id = ?`, ownerID, time.Now().Unix(), repoID, groupID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoRepo
+	}
+	return nil
 }

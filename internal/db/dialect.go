@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS repos (
   size      INTEGER NOT NULL DEFAULT 0,
   files     INTEGER NOT NULL DEFAULT 0,
   encrypted INTEGER NOT NULL DEFAULT 0,
+  group_id  TEXT NOT NULL DEFAULT '',
+  group_perm TEXT NOT NULL DEFAULT 'rw',
   UNIQUE(owner, name)
 );
 CREATE TABLE IF NOT EXISTS repo_log (
@@ -162,8 +164,11 @@ CREATE TABLE IF NOT EXISTS repos (
   size      BIGINT       NOT NULL DEFAULT 0,
   files     BIGINT       NOT NULL DEFAULT 0,
   encrypted TINYINT      NOT NULL DEFAULT 0,
+  group_id  VARCHAR(64)  NOT NULL DEFAULT '',
+  group_perm VARCHAR(8)  NOT NULL DEFAULT 'rw',
   PRIMARY KEY (id),
-  UNIQUE KEY uq_repos_owner_name (owner, name)
+  UNIQUE KEY uq_repos_owner_name (owner, name),
+  KEY idx_repos_group (group_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS repo_log (
   repo_id   VARCHAR(64) NOT NULL,

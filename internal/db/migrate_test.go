@@ -22,6 +22,12 @@ func TestMigrateLegacyGroups(t *testing.T) {
 		CREATE TABLE group_members (
 		group_id TEXT NOT NULL, user_id TEXT NOT NULL, ctime INTEGER NOT NULL,
 		PRIMARY KEY (group_id, user_id));
+		CREATE TABLE repos (
+		id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, desc TEXT NOT NULL DEFAULT '',
+		head TEXT NOT NULL DEFAULT '', ctime INTEGER NOT NULL, mtime INTEGER NOT NULL,
+		size INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0,
+		encrypted INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,name));
+		INSERT INTO repos VALUES ('r1','u1','旧库','', '', 100, 100, 0, 0, 0);
 		INSERT INTO groups VALUES ('a1','旧组','u1',100,100);
 		INSERT INTO groups VALUES ('b2','二组','u2',200,200);
 		INSERT INTO group_members VALUES ('a1','u1',100);`)
@@ -43,6 +49,10 @@ func TestMigrateLegacyGroups(t *testing.T) {
 	g2, err := s.GroupBySeq(2)
 	if err != nil || g2.ID != "b2" {
 		t.Fatalf("seq 2 = %+v, %v", g2, err)
+	}
+	r, err := s.RepoByID("r1", "u1", false)
+	if err != nil || r.Name != "旧库" || r.GroupID != "" || r.GroupPerm != "rw" {
+		t.Fatalf("legacy repo migration: %+v, %v", r, err)
 	}
 	if member, staff, err := s.GroupRole("a1", "u1"); err != nil || !member || staff {
 		t.Fatalf("legacy member role: member=%v staff=%v err=%v", member, staff, err)

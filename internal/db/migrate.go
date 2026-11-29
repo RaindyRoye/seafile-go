@@ -59,6 +59,8 @@ func (s *Store) migrate() error {
 		{"groups", "parent_group_id", "INTEGER NOT NULL DEFAULT 0", "BIGINT NOT NULL DEFAULT 0"},
 		{"groups", "wiki_enabled", "INTEGER NOT NULL DEFAULT 0", "TINYINT NOT NULL DEFAULT 0"},
 		{"group_members", "is_staff", "INTEGER NOT NULL DEFAULT 0", "TINYINT NOT NULL DEFAULT 0"},
+		{"repos", "group_id", "TEXT NOT NULL DEFAULT ''", "VARCHAR(64) NOT NULL DEFAULT ''"},
+		{"repos", "group_perm", "TEXT NOT NULL DEFAULT 'rw'", "VARCHAR(8) NOT NULL DEFAULT 'rw'"},
 	} {
 		if err := s.addColumn(c.table, c.column, c.sqliteDef, c.mysqlDef); err != nil {
 			return fmt.Errorf("migrate %s.%s: %w", c.table, c.column, err)
@@ -94,6 +96,16 @@ func (s *Store) migrate() error {
 	}
 
 	if s.drv == "mysql" {
+		var ni int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM information_schema.statistics
+			WHERE table_schema = DATABASE() AND table_name = 'repos' AND index_name = 'idx_repos_group'`).Scan(&ni); err != nil {
+			return err
+		}
+		if ni == 0 {
+			if _, err := s.db.Exec(`ALTER TABLE repos ADD KEY idx_repos_group (group_id)`); err != nil {
+				return err
+			}
+		}
 		// The fresh schema already has this key; an upgraded one needs it.
 		var n int
 		if err := s.db.QueryRow(`SELECT COUNT(*) FROM information_schema.statistics
@@ -106,6 +118,9 @@ func (s *Store) migrate() error {
 			}
 		}
 		return nil
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_repos_group ON repos(group_id)`); err != nil {
+		return err
 	}
 	_, err = s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_seq ON groups(seq)`)
 	return err

@@ -153,7 +153,7 @@ scripts/                dev-server.sh / e2e.sh / client-sync-test.sh / client-cl
 | GET | `/users?email=` | 精确匹配邮箱（用于授权） |
 | POST | `/repos/{id}/restore` | 恢复到某个历史版本（生成新 commit） |
 
-官方客户端/网页还会走 `/api2/groups/*` 与 `/api/v2.1/groups/*`：组 CRUD、群主转让、组管理员、成员增删、组共享库的列/建/撤都已实现，数字组 id 来自 `groups.seq`。细节与未覆盖项见 [docs/groups.md](docs/groups.md)。
+官方客户端/网页还会走 `/api2/groups/*` 与 `/api/v2.1/groups/*`：组 CRUD、群主转让、组管理员、成员增删、组共享库与组自有库的列/建/改名/删除/转让都已实现，数字组 id 来自 `groups.seq`，组自有库靠 `repos.group_id` + `repos.group_perm` 记账。细节与未覆盖项见 [docs/groups.md](docs/groups.md)。
 
 设计要点：
 
