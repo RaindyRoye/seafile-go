@@ -136,6 +136,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/entry", s.wrap(s.handleDeleteEntry))
 	mux.HandleFunc("POST /api/v1/repos/{id}/rename", s.wrap(s.handleRenameEntry))
 	mux.HandleFunc("GET /api/v1/repos/{id}/file", s.wrap(s.handleDownload))
+	mux.HandleFunc("GET /api/v1/repos/{id}/preview", s.wrap(s.handlePreview))
 	mux.HandleFunc("PUT /api/v1/repos/{id}/file", s.wrap(s.handleUploadRaw))
 	mux.HandleFunc("POST /api/v1/repos/{id}/files", s.wrap(s.handleUploadMultipart))
 	mux.HandleFunc("GET /api/v1/repos/{id}/seadoc-token", s.wrap(s.handleSeadocToken))
@@ -979,6 +980,14 @@ func (s *Server) saveUpload(repo *db.Repo, u *db.User, dirParts []string, name s
 }
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, u *db.User) {
+	s.serveRepoFile(w, r, u, false)
+}
+
+func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request, u *db.User) {
+	s.serveRepoFile(w, r, u, true)
+}
+
+func (s *Server) serveRepoFile(w http.ResponseWriter, r *http.Request, u *db.User, inline bool) {
 	repo, err := s.Meta.RepoByID(r.PathValue("id"), u.ID, u.IsAdmin)
 	if err != nil {
 		fail(w, http.StatusNotFound, "library not found")
@@ -1024,8 +1033,18 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, u *db.Us
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", contentDisposition(parts[len(parts)-1]))
+	name := parts[len(parts)-1]
+	contentType := "application/octet-stream"
+	if inline {
+		contentType = inlineMime(name)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if inline {
+		w.Header().Set("Content-Disposition", contentDispositionKind("inline", name))
+	} else {
+		w.Header().Set("Content-Disposition", contentDisposition(name))
+	}
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", `"`+e.ID+`"`)
 	w.Header().Set("Last-Modified", time.Unix(e.Mtime, 0).UTC().Format(http.TimeFormat))
@@ -1061,7 +1080,40 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, u *db.Us
 	}
 }
 
+func inlineMime(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".pdf":
+		return "application/pdf"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".txt", ".md", ".log":
+		return "text/plain; charset=utf-8"
+	case ".csv":
+		return "text/csv; charset=utf-8"
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a":
+		return "audio/mp4"
+	default:
+		return "application/octet-stream"
+	}
+}
+
 func contentDisposition(name string) string {
+	return contentDispositionKind("attachment", name)
+}
+
+func contentDispositionKind(kind, name string) string {
 	safe := strings.Map(func(r rune) rune {
 		if r == '"' || r == '\\' || r < 0x20 {
 			return -1
@@ -1076,9 +1128,9 @@ func contentDisposition(name string) string {
 		}
 	}
 	if ascii {
-		return `attachment; filename="` + safe + `"`
+		return kind + `; filename="` + safe + `"`
 	}
-	return `attachment; filename="download"; filename*=UTF-8''` + pathEscape(safe)
+	return kind + `; filename="download"; filename*=UTF-8''` + pathEscape(safe)
 }
 
 func pathEscape(s string) string {

@@ -105,6 +105,19 @@ tbody tr:hover td.act{opacity:1}
 #empty h3{margin:0 0 6px;color:var(--text);font-weight:600}
 #empty p{margin:0;font-size:13px}
 
+/* inline PDF viewer */
+#viewer{position:fixed;inset:0;background:rgba(10,15,22,.52);display:none;align-items:center;
+  justify-content:center;z-index:30;padding:3vh 3vw}
+#viewer.on{display:flex}
+#viewerBox{width:min(1240px,94vw);height:92vh;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;overflow:hidden;box-shadow:0 18px 60px rgba(0,0,0,.28);display:flex;flex-direction:column}
+#viewerHead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);
+  flex:none;min-height:46px}
+#viewerTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#viewerFrame{flex:1;width:100%;border:0;background:#fff}
+@media (max-width:700px){#viewer{padding:0}#viewerBox{width:100%;height:100vh;border-radius:0}}
+@media (prefers-color-scheme:dark){#viewerFrame{background:#fff}}
+
 /* drag overlay */
 #drop{position:fixed;inset:0;background:rgba(47,111,237,.12);border:2px dashed var(--accent);
   display:none;align-items:center;justify-content:center;z-index:20;font-size:16px;color:var(--accent);
@@ -249,6 +262,18 @@ tbody tr:hover td.act{opacity:1}
 <div id="tray">
   <div id="trayHead"><span>传输任务</span><button class="ghost" id="trayClose">收起</button></div>
   <div id="trayBody"></div>
+</div>
+
+<div id="viewer">
+  <div id="viewerBox">
+    <div id="viewerHead">
+      <b id="viewerTitle">PDF 预览</b>
+      <button class="ghost" id="viewerDownload">下载</button>
+      <button class="ghost" id="viewerNew">新窗口</button>
+      <button class="ghost" id="viewerClose">关闭</button>
+    </div>
+    <iframe id="viewerFrame" title="PDF 预览"></iframe>
+  </div>
 </div>
 
 <div id="modal">
@@ -572,6 +597,7 @@ async function loadDir() {
       <td class="num">${e.type === 'dir' ? '—' : fmtSize(e.size)}</td>
       <td class="num">${fmtTime(e.mtime)}</td>
       <td class="act">
+        ${e.type === 'file' && isPdfName(e.name) ? '<button class="ghost" data-a="preview">预览</button>' : ''}
         ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
         ${e.type === 'file' && state.info && state.info.wopi && isOfficeName(e.name) ? '<button class="ghost" data-a="edit">在线编辑</button>' : ''}
         ${state.repo.permission !== 'r' ? '<button class="ghost" data-a="share">链接</button>' : ''}
@@ -588,19 +614,24 @@ async function loadDir() {
     // Directories navigate on one click. Files need a short delay so a touch
     // tap downloads immediately while a desktop double-click still fires once.
     let fileClickTimer = null;
+    const openFile = () => {
+      const p = joinPath(state.path, name);
+      if (isPdfName(name)) previewFile(p, name); else downloadFile(p);
+    };
     tr.addEventListener('click', () => {
       if (type === 'dir') { state.path = joinPath(state.path, name); loadDir(); return; }
       clearTimeout(fileClickTimer);
-      fileClickTimer = setTimeout(() => downloadFile(joinPath(state.path, name)), 220);
+      fileClickTimer = setTimeout(openFile, 220);
     });
     tr.addEventListener('dblclick', () => {
       if (type !== 'file') return;
       clearTimeout(fileClickTimer);
-      downloadFile(joinPath(state.path, name));
+      openFile();
     });
     tr.querySelectorAll('button[data-a]').forEach(b => b.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const a = b.dataset.a;
+      if (a === 'preview') previewFile(joinPath(state.path, name), name);
       if (a === 'download') downloadFile(joinPath(state.path, name));
       if (a === 'history') showHistory(joinPath(state.path, name));
       if (a === 'rename') renameEntry(name, type);
@@ -1079,10 +1110,38 @@ async function deleteEntry(name, type) {
   } catch (err) { toast(err.message); }
 }
 
+function isPdfName(name) {
+  return /\.pdf$/i.test(name || '');
+}
+
+function previewUrl(p) {
+  return `/api/v1/repos/${state.repo.id}/preview?path=${encodeURIComponent(p)}`;
+}
+
+function previewFile(p, name) {
+  const frame = $('#viewerFrame');
+  $('#viewerTitle').textContent = name || p.split('/').pop();
+  frame.src = previewUrl(p);
+  $('#viewer').classList.add('on');
+  $('#viewerDownload').onclick = () => downloadFile(p);
+  $('#viewerNew').onclick = () => window.open(previewUrl(p), '_blank', 'noopener');
+}
+
+function closePreview() {
+  $('#viewer').classList.remove('on');
+  $('#viewerFrame').src = 'about:blank';
+}
+
+$('#viewerClose').addEventListener('click', closePreview);
+$('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closePreview(); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#viewer').classList.contains('on')) closePreview(); });
+
 async function downloadFile(p) {
   try {
+    const headers = {};
+    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
     const res = await fetch(`/api/v1/repos/${state.repo.id}/file?path=${encodeURIComponent(p)}`,
-      { headers: { Authorization: 'Bearer ' + state.token } });
+      { headers });
     if (!res.ok) throw new Error('下载失败');
     const blob = await res.blob();
     const a = document.createElement('a');
