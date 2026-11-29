@@ -414,7 +414,11 @@ input:focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-weak);b
 #crumb .ro{display:inline-block;margin-left:3px;padding:1px 6px;border:1px solid rgba(236,72,153,.30);
   border-radius:6px;background:rgba(236,72,153,.08);color:#d63375;font-size:10px;font-weight:600;vertical-align:1px}
 @media (prefers-color-scheme: dark){
-  #bar{background:rgba(17,21,40,.72);box-shadow:0 6px 26px rgba(0,0,0,.2)}
+  #bar{background:linear-gradient(96deg,rgba(20,25,47,.96),rgba(35,24,50,.94) 58%,rgba(17,31,45,.96));
+    box-shadow:0 6px 26px rgba(0,0,0,.2)}
+  #bar button.ghost,#btnRefresh{color:#dfe2ff;background:rgba(255,255,255,.055);
+    border:1px solid rgba(255,255,255,.10)}
+  #bar button.ghost:hover,#btnRefresh:hover{background:rgba(139,139,255,.17);color:#fff}
 }
 
 /* file table */
