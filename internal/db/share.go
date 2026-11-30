@@ -39,61 +39,37 @@ type Share struct {
 // Admin superuser access is read-only on foreign libraries; sharing (or
 // ownership) is required for writes. "" means no access.
 func (s *Store) RepoPerm(repoID, userID string, isAdmin bool) (string, error) {
-	var owner, groupID, ownedPerm string
-	err := s.db.QueryRow(`SELECT owner, group_id, group_perm FROM repos WHERE id = ?`, repoID).
-		Scan(&owner, &groupID, &ownedPerm)
+	defaultPerm := ""
+	if isAdmin {
+		defaultPerm = PermRO
+	}
+	var perm sql.NullString
+	// Resolve owner/group-owned/direct/group share priority in one statement.
+	// group-owned grants mirror the historical behavior: group_perm "r" is
+	// read-only, anything else is writable.
+	err := s.db.QueryRow(`SELECT CASE
+		WHEN r.owner = ? THEN 'rw'
+		WHEN r.group_id <> '' AND EXISTS (SELECT 1 FROM group_members m
+		    WHERE m.group_id=r.group_id AND m.user_id=?) THEN
+		    CASE WHEN r.group_perm='r' THEN 'r' ELSE 'rw' END
+		ELSE COALESCE((SELECT CASE MAX(CASE sh.permission WHEN 'rw' THEN 3 ELSE 1 END)
+		        WHEN 3 THEN 'rw' WHEN 1 THEN 'r' END
+		    FROM repo_shares sh
+		    WHERE sh.repo_id = r.id AND (
+		        (sh.share_type='user' AND sh.target_id = ?) OR
+		        (sh.share_type='group' AND sh.target_id IN
+		            (SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))), ?)
+		END FROM repos r WHERE r.id=?`, userID, userID, userID, userID, defaultPerm, repoID).Scan(&perm)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoRepo
 	}
 	if err != nil {
 		return "", err
 	}
-	if owner == userID {
-		return PermRW, nil
+	if !perm.Valid {
+		return "", nil
 	}
-	// A group-owned library grants its configured permission to every group
-	// member; no repo_shares row is involved.
-	if groupID != "" {
-		member, err := s.IsGroupMember(groupID, userID)
-		if err != nil {
-			return "", err
-		}
-		if member {
-			if ownedPerm == PermRO {
-				return PermRO, nil
-			}
-			return PermRW, nil
-		}
-	}
-
-	var perm sql.NullString
-	err = s.db.QueryRow(`SELECT permission FROM repo_shares
-		WHERE repo_id = ? AND share_type = 'user' AND target_id = ?`, repoID, userID).Scan(&perm)
-	if err == nil && perm.Valid {
-		return perm.String, nil
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-
-	// a group grant applies when the caller is a member of that group
-	var groupPerm sql.NullString
-	err = s.db.QueryRow(`SELECT MAX(CASE s.permission WHEN 'rw' THEN 'rw' ELSE 'r' END)
-		FROM repo_shares s
-		JOIN group_members m ON m.group_id = s.target_id
-		WHERE s.repo_id = ? AND s.share_type = 'group' AND m.user_id = ?`, repoID, userID).Scan(&groupPerm)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-	if groupPerm.Valid {
-		return groupPerm.String, nil
-	}
-	if isAdmin {
-		// Admins can inspect every library, but read-only by default. A real
-		// direct/group share above is the explicit elevation to rw.
-		return PermRO, nil
-	}
-	return "", nil
+	return perm.String, nil
 }
 
 // CanWrite reports whether the caller may modify the library.

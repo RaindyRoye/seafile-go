@@ -48,13 +48,15 @@ func Open(path string) (*Store, error) {
 	}
 	dsn := path
 	if path != ":memory:" {
-		dsn = path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+		// WAL allows concurrent readers with one writer. busy_timeout absorbs
+		// writer contention instead of failing requests.
+		dsn = path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=cache_size(-20000)"
 	}
 	d, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
-	d.SetMaxOpenConns(1) // serialise writes; SQLite handles the rest
+	d.SetMaxOpenConns(1)
 	if _, err := d.Exec(schemaSQLite); err != nil {
 		d.Close()
 		return nil, err
@@ -176,9 +178,12 @@ func (s *Store) CreateToken(token, userID, device string, expires int64) error {
 
 // TokenUser resolves a token to its account.
 func (s *Store) TokenUser(token string) (*User, error) {
-	var uid string
+	var u User
+	var admin int
 	var expires int64
-	err := s.db.QueryRow(`SELECT user_id,expires FROM tokens WHERE token=?`, token).Scan(&uid, &expires)
+	err := s.db.QueryRow(`SELECT u.id,u.email,u.name,u.passwd,u.is_admin,u.ctime,t.expires
+		FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?`, token).
+		Scan(&u.ID, &u.Email, &u.Name, &u.Passwd, &admin, &u.CTime, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoRows
 	}
@@ -188,7 +193,8 @@ func (s *Store) TokenUser(token string) (*User, error) {
 	if expires > 0 && time.Now().Unix() > expires {
 		return nil, ErrNoRows
 	}
-	return s.UserByID(uid)
+	u.IsAdmin = admin != 0
+	return &u, nil
 }
 
 // DeleteToken revokes a session.
@@ -251,28 +257,52 @@ func (s *Store) CreateRepo(r *Repo) error {
 // library is read-only unless a direct/group share grants rw, so the admin
 // console can inspect data without silently mutating it.
 func (s *Store) RepoByID(id, userID string, isAdmin bool) (*Repo, error) {
-	row := s.db.QueryRow(`SELECT id,owner,name,desc,head,ctime,mtime,size,files,encrypted,group_id,group_perm FROM repos WHERE id=?`, id)
-	r, err := scanRepo(row)
-	if err != nil {
-		return nil, err
+	defaultPerm := ""
+	if isAdmin {
+		defaultPerm = PermRO
 	}
-	perm, err := s.RepoPerm(id, userID, isAdmin)
-	if err != nil {
-		return nil, err
+	var enc int
+	var perm sql.NullString
+	r := &Repo{}
+	// One query resolves the row and the strongest grant. This is on every
+	// file/dir/preview request, so avoiding the old RepoByID+RepoPerm chain
+	// matters more than the extra CASE expression.
+	err := s.db.QueryRow(`SELECT r.id,r.owner,r.name,r.desc,r.head,r.ctime,r.mtime,r.size,r.files,r.encrypted,r.group_id,r.group_perm,
+		CASE WHEN r.owner = ? THEN 'rw'
+		     WHEN r.group_id <> '' AND EXISTS (SELECT 1 FROM group_members m
+		         WHERE m.group_id=r.group_id AND m.user_id=?) THEN
+		         CASE WHEN r.group_perm='r' THEN 'r' ELSE 'rw' END
+		     ELSE COALESCE((SELECT CASE MAX(CASE sh.permission WHEN 'rw' THEN 3 ELSE 1 END)
+		             WHEN 3 THEN 'rw' WHEN 1 THEN 'r' END
+		         FROM repo_shares sh
+		         WHERE sh.repo_id = r.id AND (
+		             (sh.share_type='user' AND sh.target_id = ?) OR
+		             (sh.share_type='group' AND sh.target_id IN
+		                 (SELECT m.group_id FROM group_members m WHERE m.user_id = ?)))), ?)
+		END AS perm
+		FROM repos r WHERE r.id=?`, userID, userID, userID, userID, defaultPerm, id).
+		Scan(&r.ID, &r.Owner, &r.Name, &r.Desc, &r.Head, &r.CTime, &r.MTime, &r.Size, &r.Files, &enc,
+			&r.GroupID, &r.GroupPerm, &perm)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNoRows
 	}
-	if perm == "" {
+	if err != nil {
+		return nil, fmt.Errorf("scan repo: %w", err)
+	}
+	r.Encrypted = enc != 0
+	if !perm.Valid || perm.String == "" {
 		return nil, ErrNoRepo
 	}
-	r.Perm = perm
+	r.Perm = perm.String
 	switch {
 	case r.GroupID != "":
 		r.ShareType = "s-group"
 	case r.Owner == userID:
 		r.ShareType = "personal"
-	case isAdmin && perm == PermRO:
+	case isAdmin && r.Perm == PermRO:
 		r.ShareType = "admin"
 		r.AdminView = true
-	case perm != "":
+	default:
 		r.ShareType = "shared"
 	}
 	return r, nil
