@@ -98,6 +98,24 @@ td.num{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;w
 .shareForm select,.shareRow select{padding:7px 9px;border:1px solid var(--line);border-radius:6px;
   background:var(--panel);color:var(--text);font:inherit}
 .shareHint{color:var(--muted);font-size:12px;margin-top:12px}
+.linkHead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.linkHead b{font-size:18px;color:var(--accent)}
+.linkHead button{white-space:nowrap}
+.linkList{max-height:48vh;overflow:auto}
+.linkRow{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid var(--line)}
+.linkRow:last-child{border-bottom:0}
+.linkRow .lmeta{min-width:0;flex:1}
+.linkRow .lmeta b{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.linkRow .lmeta small{display:block;font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.linkRow .lacts{display:flex;gap:6px;flex:none;align-items:center}
+.linkRow .lacts .ghost{padding:4px 8px;font-size:11px}
+.linkRow .lacts a.ghost{display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;
+  border:1px solid transparent;border-radius:8px;line-height:1.65}
+.linkRow .lacts a.ghost:hover{color:var(--accent);background:rgba(88,87,255,.10);text-decoration:none}
+@media (max-width:760px){
+  .linkRow{flex-wrap:wrap}.linkRow .lacts{width:100%;justify-content:flex-end}
+  .linkHead{padding:12px}.linkHead button{font-size:11px}
+}
 td.act{width:190px;text-align:right;white-space:nowrap;opacity:0;transition:opacity .12s}
 tbody tr:hover td.act{opacity:1}
 /* in the recycle bin the actions are the point of the page: keep them visible */
@@ -445,6 +463,9 @@ input:focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-weak);b
 #crumb a{font-weight:500;color:var(--muted);transition:color .15s}
 #crumb a:hover{color:var(--accent)}
 #crumb .cur{color:var(--text);font-weight:700}
+#btnStarRepo{flex:none;font-size:12px;padding:6px 8px!important;color:var(--muted)}
+#btnStarRepo.on{color:#d97706!important;background:rgba(245,158,11,.10)!important;border-color:rgba(245,158,11,.28)!important}
+.starText{font-size:11px}
 #crumb .ro{display:inline-block;margin-left:3px;padding:1px 6px;border:1px solid rgba(236,72,153,.30);
   border-radius:6px;background:rgba(236,72,153,.08);color:#d63375;font-size:10px;font-weight:600;vertical-align:1px}
 @media (prefers-color-scheme: dark){
@@ -660,6 +681,72 @@ tbody tr{animation:rowIn .28s cubic-bezier(.22,.8,.24,1) both;animation-delay:va
 .groupCard:nth-child(4){animation-delay:90ms}.groupCard:nth-child(5){animation-delay:120ms}
 .groupCard:nth-child(6){animation-delay:150ms}.groupCard:nth-child(7){animation-delay:180ms}
 .groupCard:nth-child(8){animation-delay:210ms}
+/* ===================== evolution: search + favorites ===================== */
+#navStars .ico{background:linear-gradient(145deg,rgba(245,158,11,.16),rgba(236,72,153,.10));color:#d97706}
+.starBtn.on{color:#d97706!important;background:rgba(245,158,11,.12)!important}
+.starBtn{font-size:13px;padding:4px 6px!important}
+.starBtn:hover{color:#d97706!important}
+
+#searchPanel{position:fixed;inset:0;z-index:35;display:none;align-items:flex-start;justify-content:center;
+  padding:9vh 18px 24px;background:rgba(16,14,43,.46);backdrop-filter:blur(8px)}
+#searchPanel.on{display:flex}
+#searchBox{width:min(760px,96vw);max-height:78vh;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--panel);border:1px solid var(--line-strong);border-radius:20px;
+  box-shadow:0 30px 100px rgba(30,22,88,.32)}
+#searchHead{display:flex;align-items:center;gap:9px;padding:12px 14px;border-bottom:1px solid var(--line);
+  background:linear-gradient(100deg,rgba(88,87,255,.10),rgba(236,72,153,.06))}
+#searchHead>svg{width:18px;height:18px;color:var(--accent);flex:none}
+#globalSearchInput{height:38px;border:0;background:transparent;padding:5px 4px;font-size:15px;box-shadow:none}
+#globalSearchInput:focus{box-shadow:none;border:0;background:transparent}
+#globalSearchClose{flex:none;font-size:20px;line-height:1;width:32px;height:32px;padding:0;border-radius:9px}
+.kbd{flex:none;font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 6px;
+  background:rgba(255,255,255,.45);font-family:ui-monospace,Menlo,monospace}
+#globalSearchMeta{padding:9px 16px;color:var(--muted);font-size:11.5px;border-bottom:1px solid var(--line);
+  background:rgba(255,255,255,.24)}
+#globalSearchResults{overflow:auto;min-height:90px;padding:6px}
+.searchRow{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:12px;cursor:pointer;
+  border:1px solid transparent;transition:background .14s,border-color .14s}
+.searchRow:hover,.searchRow:focus-visible{background:linear-gradient(90deg,rgba(88,87,255,.09),rgba(236,72,153,.04));
+  border-color:rgba(88,87,255,.09);outline:none}
+.searchRow .ic{width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;
+  background:rgba(88,87,255,.09);color:var(--accent)}
+.searchRow .txt{min-width:0;flex:1}
+.searchRow .txt b{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.searchRow .txt small{display:block;color:var(--muted);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.searchRow .meta{font-size:11px;color:var(--muted);white-space:nowrap}
+.searchEmpty{padding:34px 20px;text-align:center;color:var(--muted);font-size:12px}
+.searchEmpty b{display:block;color:var(--text);font-size:14px;margin-bottom:4px}
+.searchErr{padding:24px;color:var(--danger);font-size:12px;text-align:center}
+
+.starPage{max-width:1180px;margin:0 auto;padding:28px 26px 64px}
+.starsNav{display:none;flex:none;font-size:17px;line-height:1;padding:7px 9px!important}
+.starGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:18px}
+.starCard{position:relative;display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:16px;
+  border:1px solid var(--line);background:linear-gradient(155deg,rgba(255,255,255,.96),rgba(250,249,255,.92));
+  box-shadow:var(--shadow-sm);cursor:pointer;transition:transform .18s,box-shadow .18s,border-color .18s}
+.starCard:hover{transform:translateY(-3px);border-color:rgba(245,158,11,.34);box-shadow:0 16px 38px rgba(72,54,165,.14)}
+.starCard .ic{width:42px;height:42px;border-radius:12px;flex:none;display:grid;place-items:center;font-size:20px;
+  background:linear-gradient(145deg,rgba(245,158,11,.18),rgba(236,72,153,.10));color:#d97706}
+.starCard .body{min-width:0;flex:1}
+.starCard b{display:block;font-size:14px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.starCard small{display:block;color:var(--muted);font-size:10.5px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.starCard .unstar{flex:none;font-size:11px;padding:3px 7px;border-radius:7px;align-self:center}
+.starCard.deleted{opacity:.55;cursor:default}
+.starCard.deleted:hover{transform:none;box-shadow:var(--shadow-sm);border-color:var(--line)}
+@media (max-width:760px){
+  .starPage{padding:14px 12px 56px}.starGrid{grid-template-columns:1fr;gap:10px}
+  .starsNav{display:inline-flex}
+  .starCard{padding:14px}.starCard .unstar{padding:4px 8px}
+  #searchPanel{padding:4vh 10px 16px}#searchBox{max-height:86vh;border-radius:16px}
+  .kbd{display:none}#searchHead{padding:9px 10px}
+}
+@media (prefers-color-scheme: dark){
+  #searchBox{background:rgba(20,24,44,.96)}
+  #globalSearchMeta{background:rgba(255,255,255,.02)}
+  .kbd{background:rgba(255,255,255,.04)}
+  .starCard{background:linear-gradient(155deg,#181d34,#15192d)}
+}
+
 /* ===================== round 3: keyboard + touch + contrast ===================== */
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,
 tbody tr:focus-visible,#side:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -725,6 +812,9 @@ tbody tr:focus-visible{background:linear-gradient(90deg,rgba(88,87,255,.10),rgba
     <div id="sideNav"><button class="navBtn" id="navGroups">
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5" cy="5" r="2.1"/><circle cx="11" cy="5" r="2.1"/><path d="M1.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4M7.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4"/></svg>
       群组</button>
+      <button class="navBtn" id="navStars">
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m8 1.9 1.8 3.7 4.1.6-3 2.9.7 4.1-3.6-1.9-3.6 1.9.7-4.1-3-2.9 4.1-.6z"/></svg>
+      我的收藏</button>
       <button class="navBtn" id="navAdmin" style="display:none">
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8 13.2 4v4.1c0 3.1-2.1 5.2-5.2 6.1-3.1-.9-5.2-3-5.2-6.1V4z"/><path d="m5.8 8.1 1.5 1.5 3-3"/></svg>
       全部资料库</button></div>
@@ -742,7 +832,10 @@ tbody tr:focus-visible{background:linear-gradient(90deg,rgba(88,87,255,.10),rgba
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 4.2h12M2 8h12M2 11.8h12"/></svg>
       </button>
       <div id="crumb"></div>
+      <button class="ghost" id="btnStarRepo" title="收藏本库"><span id="starRepoIcon">☆</span><span class="starText"> 收藏本库</span></button>
       <div id="barActions">
+        <button class="ghost" id="btnGlobalSearch" title="全局搜索（Ctrl+K）" aria-label="全局搜索">全局搜索</button>
+        <button class="ghost" id="btnLinks" title="管理分享链接">分享链接</button>
         <button class="ghost" id="btnRefresh" title="刷新">刷新</button>
         <button class="ghost" id="btnShare">共享</button>
         <button class="ghost" id="btnTrash">回收站</button>
@@ -778,6 +871,19 @@ tbody tr:focus-visible{background:linear-gradient(90deg,rgba(88,87,255,.10),rgba
   <div id="trayBody"></div>
 </div>
 
+<div id="searchPanel" role="dialog" aria-modal="true" aria-labelledby="globalSearchInput">
+  <div id="searchBox">
+    <div id="searchHead">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.5 10.5 3.2 3.2"/></svg>
+      <input id="globalSearchInput" type="search" placeholder="搜索全部资料库里的文件和文件夹…" aria-label="全局搜索" autocomplete="off">
+      <span class="kbd">Ctrl K</span>
+      <button class="ghost" id="globalSearchClose" title="关闭搜索" aria-label="关闭搜索">×</button>
+    </div>
+    <div id="globalSearchMeta">输入关键词开始搜索</div>
+    <div id="globalSearchResults"></div>
+  </div>
+</div>
+
 <div id="viewer" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
   <div id="viewerBox">
     <div id="viewerHead">
@@ -805,7 +911,8 @@ tbody tr:focus-visible{background:linear-gradient(90deg,rgba(88,87,255,.10),rgba
 
 const $ = (s) => document.querySelector(s);
 const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], adminRepos: [], repo: null, path: '/', view: 'files', info: null,
-  group: null, groups: [], groupMembers: [], groupRepos: [], fileSort: 'name', viewerReturn: null, modalReturn: null };
+  group: null, groups: [], groupMembers: [], groupRepos: [], fileSort: 'name', viewerReturn: null, modalReturn: null,
+  stars: [], searchReturn: null, searchSeq: 0, searchTimer: null };
 
 // ---------- helpers ----------
 function toast(msg, ms = 2400, kind = '') {
@@ -919,7 +1026,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
 function logout(callApi = true) {
   if (callApi) fetch('/api/v1/auth/logout', { method: 'POST',
     headers: state.token ? { Authorization: 'Bearer ' + state.token } : {} }).catch(()=>{});
-  state.token = ''; state.user = null; state.repo = null; state.repos = [];
+  state.token = ''; state.user = null; state.repo = null; state.repos = []; state.stars = [];
   localStorage.removeItem('sf_token');
   $('#app').classList.remove('on');
   $('#login').style.display = 'flex';
@@ -962,6 +1069,7 @@ async function boot() {
     $('#loginForm').style.display = 'block';
     $('#registerForm').style.display = 'none';
     $('#app').classList.add('on');
+    await loadStars();
     await loadRepos();
     return;
   } catch (err) {
@@ -1017,7 +1125,7 @@ async function loadRepos(autoOpen = true) {
         <span>${fmtSize(x.size)} · ${x.files} 个文件${x.share_type === 'shared' ? ' · 共享给我' : ''}${x.share_type === 's-group' ? ' · 群组共享' : ''}</span></div>
     </div>`).join('') || `<div style="padding:14px;color:var(--muted);font-size:12px">还没有资料库，点右上角 + 新建</div>`;
   box.querySelectorAll('.repo').forEach(el => el.addEventListener('click', () => openRepo(el.dataset.id)));
-  if (state.view === 'groups' || state.view === 'group' || state.view === 'admin') return;
+  if (state.view === 'groups' || state.view === 'group' || state.view === 'admin' || state.view === 'stars') return;
   if (!autoOpen) return;
   if (!state.repo && !state.repos.length) {
     state.path = '/';
@@ -1052,6 +1160,7 @@ function markActive() {
     el.classList.toggle('active', state.repo && el.dataset.id === state.repo.id);
   });
   $('#navGroups').classList.toggle('active', state.view === 'groups' || state.view === 'group');
+  $('#navStars').classList.toggle('active', state.view === 'stars');
   $('#navAdmin').classList.toggle('active', state.view === 'admin' || !!(state.repo && state.repo.admin_view));
 }
 
@@ -1059,6 +1168,7 @@ function showFileBar() {
   $('#bar').style.display = 'flex';
   $('#quickbar').classList.remove('on');
   $('#navGroups').classList.remove('active');
+  $('#navStars').classList.remove('active');
 }
 
 $('#newRepo').addEventListener('click', async () => {
@@ -1072,7 +1182,7 @@ $('#newRepo').addEventListener('click', async () => {
   } catch (err) { toastErr(err.message); }
 });
 
-async function openRepo(id, repoHint = null) {
+async function openRepo(id, repoHint = null, atPath = '/') {
   showFileBar();
   const repo = repoHint || state.repos.find(x => x.id === id) || (await api('/repos/' + id + '/status')).repo;
   if (repo.encrypted && repo.lib_need_decrypt) {
@@ -1085,10 +1195,11 @@ async function openRepo(id, repoHint = null) {
     } catch (err) { toast('密码不正确'); return; }
   }
   state.repo = repo;
-  state.path = '/';
+  state.path = atPath || '/';
   $('#fileSearch').value = '';
   $('#fileSearchClear').style.display = 'none';
   state.view = 'files';
+  syncRepoStar();
   state.group = null;
   markActive();
   await loadDir();
@@ -1106,6 +1217,194 @@ function crumbHTML(path) {
   }
   return out;
 }
+
+// ---------- favorites (official starred-items API) ----------
+function starCanonical(p, isDir) {
+  p = '/' + String(p || '').replace(/^\/+|\/+$/g, '');
+  if (isDir && p !== '/') p += '/';
+  return p;
+}
+function isStarred(repoID, p, isDir) {
+  const key = starCanonical(p, isDir);
+  return state.stars.some(s => s.repo_id === repoID && s.path === key);
+}
+function starButtonHTML(repoID, path, isDir) {
+  const on = isStarred(repoID, path, isDir);
+  return `<button class="ghost starBtn${on ? ' on' : ''}" data-a="star" title="${on ? '取消收藏' : '收藏'}">${on ? '★' : '☆'}</button>`;
+}
+function syncRepoStar() {
+  const b = $('#btnStarRepo');
+  if (!b) return;
+  const on = !!state.repo && isStarred(state.repo.id, '/', true);
+  b.classList.toggle('on', on);
+  $('#starRepoIcon').textContent = on ? '★' : '☆';
+  b.title = on ? '取消收藏本库' : '收藏本库';
+}
+async function loadStars() {
+  try {
+    const r = await api21('/starred-items/');
+    state.stars = r.starred_item_list || [];
+  } catch (err) {
+    state.stars = [];
+  }
+  refreshStarButtons();
+  syncRepoStar();
+}
+function refreshStarButtons() {
+  $('#list').querySelectorAll('tr[data-name]').forEach(tr => {
+    const b = tr.querySelector('button[data-a="star"]');
+    if (!b || !state.repo) return;
+    const on = isStarred(state.repo.id, tr.dataset.starpath, tr.dataset.type === 'dir');
+    b.textContent = on ? '★' : '☆';
+    b.classList.toggle('on', on);
+    b.title = on ? '取消收藏' : '收藏';
+  });
+}
+async function toggleStar(repoID, p, isDir, fromStarPage = false) {
+  const on = isStarred(repoID, p, isDir);
+  try {
+    if (on) {
+      await api21(`/starred-items/?repo_id=${encodeURIComponent(repoID)}&path=${encodeURIComponent(starCanonical(p, isDir))}`, { method: 'DELETE' });
+      toast('已取消收藏');
+    } else {
+      await api21('/starred-items/', { method: 'POST',
+        body: JSON.stringify({ repo_id: repoID, path: starCanonical(p, isDir) }) });
+      toast('已加入收藏');
+    }
+    await loadStars();
+    if (fromStarPage || state.view === 'stars') await renderStarred();
+    else { refreshStarButtons(); syncRepoStar(); }
+  } catch (err) { toastErr(err.message); }
+}
+
+function starParentPath(p) {
+  p = String(p || '/').replace(/\/+$/g, '');
+  const i = p.lastIndexOf('/');
+  return i <= 0 ? '/' : p.slice(0, i);
+}
+
+async function openRepoAt(id, p, isDir, name) {
+  await openRepo(id, null, isDir ? (p.replace(/\/+$/g, '') || '/') : starParentPath(p));
+  if (!isDir) previewFile(p, name || p.split('/').pop());
+}
+
+$('#navStars').addEventListener('click', showStarred);
+$('#btnStarRepo').addEventListener('click', () => {
+  if (!state.repo) return;
+  toggleStar(state.repo.id, '/', true);
+});
+async function showStarred() {
+  state.view = 'stars';
+  state.repo = null;
+  state.group = null;
+  state.path = '/';
+  $('#bar').style.display = 'none';
+  $('#quickbar').classList.remove('on');
+  markActive();
+  groupSkeleton(6);
+  await loadStars();
+  await renderStarred();
+}
+async function renderStarred() {
+  if (state.view !== 'stars') return;
+  const items = state.stars.slice().sort((a, b) => {
+    if (!!a.deleted !== !!b.deleted) return a.deleted ? 1 : -1;
+    return String(b.mtime || '').localeCompare(String(a.mtime || ''));
+  });
+  const cards = items.map(s => {
+    const name = s.obj_name || (s.path === '/' ? s.repo_name : s.path.split('/').pop());
+    const isDir = !!s.is_dir;
+    const p = isDir ? starCanonical(s.path, true) : s.path;
+    const icon = isDir ? '▰' : (viewerKind(name) === 'pdf' ? '▤' : viewerKind(name) === 'image' ? '▧' : viewerKind(name) === 'video' ? '▶' : viewerKind(name) === 'audio' ? '♪' : '▩');
+    return `<div class="starCard${s.deleted ? ' deleted' : ''}" data-repo="${esc(s.repo_id)}" data-path="${esc(p)}" data-dir="${isDir ? '1' : '0'}" data-name="${esc(name)}" data-deleted="${s.deleted ? '1' : '0'}">
+      <div class="ic">${icon}</div>
+      <div class="body"><b>${esc(name)}</b><small>${esc(s.repo_name || '')}${s.deleted ? ' · 已失效' : ''}</small>
+        <small>${esc(s.path === '/' ? '资料库根目录' : s.path)}</small></div>
+      <button class="ghost unstar" data-unstar title="取消收藏">★</button>
+    </div>`;
+  }).join('');
+  $('#list').innerHTML = `<div class="starPage"><div class="groupTop"><button class="ghost starsNav" id="starsNav" aria-label="打开导航">☰</button><b style="font-size:18px">我的收藏</b>
+    <span class="grow"></span><button class="ghost" id="starsRefresh">刷新</button></div>
+    ${cards ? `<div class="starGrid">${cards}</div>` : `<div id="empty"><h3>还没有收藏</h3><p>在文件列表点 ☆ 收藏文件、文件夹或资料库根目录</p></div>`}
+  </div>`;
+  const refresh = $('#starsRefresh');
+  if (refresh) refresh.addEventListener('click', async () => { groupSkeleton(6); await loadStars(); renderStarred(); });
+  const nav = $('#starsNav');
+  if (nav) nav.addEventListener('click', openSide);
+  $('#list').querySelectorAll('.starCard').forEach(card => {
+    card.addEventListener('click', async () => {
+      if (card.dataset.deleted === '1') { toast('这个收藏项已不存在'); return; }
+      await openRepoAt(card.dataset.repo, card.dataset.path, card.dataset.dir === '1', card.dataset.name);
+    });
+    const un = card.querySelector('[data-unstar]');
+    if (un) un.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      await toggleStar(card.dataset.repo, card.dataset.path, card.dataset.dir === '1', true);
+    });
+  });
+}
+
+// ---------- global search ----------
+function openGlobalSearch() {
+  state.searchReturn = document.activeElement;
+  $('#searchPanel').classList.add('on');
+  setTimeout(() => { $('#globalSearchInput').focus(); $('#globalSearchInput').select(); }, 60);
+}
+function closeGlobalSearch() {
+  $('#searchPanel').classList.remove('on');
+  const back = state.searchReturn;
+  state.searchReturn = null;
+  if (back && back.focus) setTimeout(() => back.focus(), 60);
+}
+function globalSearchHint(html) { $('#globalSearchMeta').innerHTML = html; }
+async function runGlobalSearch(q) {
+  const seq = ++state.searchSeq;
+  if (!q) {
+    globalSearchHint('输入关键词开始搜索');
+    $('#globalSearchResults').innerHTML = '';
+    return;
+  }
+  if (q.length < 2) {
+    globalSearchHint('再输入一个字符开始搜索');
+    $('#globalSearchResults').innerHTML = '';
+    return;
+  }
+  globalSearchHint('正在搜索全部资料库…');
+  try {
+    const r = await api('/search?q=' + encodeURIComponent(q));
+    if (seq !== state.searchSeq) return;
+    const results = r.results || [];
+    globalSearchHint(`“${esc(q)}” · ${results.length} 个结果${r.truncated ? ' · 已截断' : ''}`);
+    $('#globalSearchResults').innerHTML = results.length ? results.map(x => `<div class="searchRow" tabindex="0" role="option"
+      data-repo="${esc(x.repo_id)}" data-path="${esc(x.path)}" data-dir="${x.is_dir ? '1' : '0'}" data-name="${esc(x.name)}">
+      <div class="ic">${x.is_dir ? '▰' : (viewerKind(x.name) === 'pdf' ? '▤' : viewerKind(x.name) === 'image' ? '▧' : viewerKind(x.name) === 'video' ? '▶' : viewerKind(x.name) === 'audio' ? '♪' : '▩')}</div>
+      <div class="txt"><b>${esc(x.name)}</b><small>${esc(x.repo_name)} · ${esc(x.path)}</small></div>
+      <div class="meta">${x.is_dir ? '文件夹' : fmtSize(x.size)}</div>
+    </div>`).join('') : `<div class="searchEmpty"><b>没有匹配结果</b>换个关键词，或只输入文件名的一部分</div>`;
+    const open = async (el) => {
+      closeGlobalSearch();
+      await openRepoAt(el.dataset.repo, el.dataset.path, el.dataset.dir === '1', el.dataset.name);
+    };
+    $('#globalSearchResults').querySelectorAll('.searchRow').forEach(el => {
+      el.addEventListener('click', () => open(el).catch(e => toastErr(e.message)));
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(el).catch(e => toastErr(e.message)); }
+      });
+    });
+  } catch (err) {
+    if (seq !== state.searchSeq) return;
+    globalSearchHint('搜索失败');
+    $('#globalSearchResults').innerHTML = `<div class="searchErr">${esc(err.message)}</div>`;
+  }
+}
+$('#btnGlobalSearch').addEventListener('click', openGlobalSearch);
+$('#globalSearchClose').addEventListener('click', closeGlobalSearch);
+$('#searchPanel').addEventListener('click', (e) => { if (e.target.id === 'searchPanel') closeGlobalSearch(); });
+$('#globalSearchInput').addEventListener('input', () => {
+  clearTimeout(state.searchTimer);
+  const q = $('#globalSearchInput').value.trim();
+  state.searchTimer = setTimeout(() => runGlobalSearch(q), 220);
+});
 
 function applyFileView() {
   if (state.view !== 'files') return;
@@ -1205,8 +1504,10 @@ async function loadDir() {
   } else {
     $('#bar').querySelectorAll('#btnUpload,#btnNewFolder').forEach(b => b.style.display = '');
   }
+  const linksBtn = $('#btnLinks');
+  if (linksBtn) linksBtn.style.display = state.repo.permission === 'r' ? 'none' : '';
   const rows = entries.map((e, idx) => `
-    <tr data-name="${esc(e.name)}" data-type="${e.type}" data-size="${e.size || 0}" data-mtime="${e.mtime || 0}" style="--d:${Math.min(idx,12)*18}ms">
+    <tr data-name="${esc(e.name)}" data-type="${e.type}" data-starpath="${esc(joinPath(state.path, e.name) + (e.type === 'dir' ? '/' : ''))}" data-size="${e.size || 0}" data-mtime="${e.mtime || 0}" style="--d:${Math.min(idx,12)*18}ms">
       <td class="name">
         ${e.type === 'dir'
           ? '<svg class="t tone-dir" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2h4l1.3 1.6h6.9v7.4a.7.7 0 0 1-.7.7H2.5a.7.7 0 0 1-.7-.7V4.9a.7.7 0 0 1 .7-.7z"/></svg>'
@@ -1216,6 +1517,7 @@ async function loadDir() {
       <td class="num">${e.type === 'dir' ? '—' : fmtSize(e.size)}</td>
       <td class="num">${fmtTime(e.mtime)}</td>
       <td class="act">
+        ${starButtonHTML(state.repo.id, joinPath(state.path, e.name) + (e.type === 'dir' ? '/' : ''), e.type === 'dir')}
         ${e.type === 'file' && isPreviewableName(e.name) ? '<button class="ghost" data-a="preview">预览</button>' : ''}
         ${e.type === 'file' ? '<button class="ghost" data-a="download">下载</button><button class="ghost" data-a="history">历史</button>' : ''}
         ${e.type === 'file' && canWrite && state.info && state.info.wopi && isOfficeName(e.name) ? '<button class="ghost" data-a="edit">在线编辑</button>' : ''}
@@ -1271,6 +1573,7 @@ async function loadDir() {
       if (a === 'delete') deleteEntry(name, type);
       if (a === 'share') shareEntry(name, type);
       if (a === 'edit') editInWopi(joinPath(state.path, name));
+      if (a === 'star') toggleStar(state.repo.id, tr.dataset.starpath, type === 'dir');
     }));
   });
 }
@@ -1297,6 +1600,56 @@ async function editInWopi(path) {
     window.open(r.editor_url, '_blank', 'noopener');
   } catch (e) { alert('无法打开编辑器: ' + e.message); }
 }
+
+// ---------- share link manager ----------
+function linkFullURL(l) { return location.origin + (l.kind === 'f' ? '/f/' : '/d/') + l.token; }
+function linkPathLabel(l) { return l.path || '/（资料库根目录）'; }
+async function showLinks() {
+  if (!state.repo) return;
+  openModal('分享链接 · ' + state.repo.name, '<div style="padding:16px;color:var(--muted)">加载中…</div>');
+  const body = $('#modalBody');
+  const load = async () => {
+    try {
+      const r = await api(`/repos/${state.repo.id}/links`);
+      const links = r.links || [];
+      const rows = links.length ? links.map(l => `
+        <div class="linkRow">
+          <div class="lmeta"><b>${esc(linkPathLabel(l))}</b>
+            <small>${l.kind === 'f' ? '文件' : '文件夹'} · ${l.permission === 'view_only' ? '仅预览' : '可预览可下载'} · ${l.view_cnt || 0} 次访问${l.expire_at ? ' · 到期 ' + fmtTime(l.expire_at) : ''}</small>
+            <small>${esc(linkFullURL(l))}</small></div>
+          <div class="lacts"><button class="ghost" data-link-copy="${esc(linkFullURL(l))}">复制</button>
+            <a class="ghost" href="${esc(linkFullURL(l))}" target="_blank" rel="noopener">打开</a>
+            <button class="ghost danger" data-link-del="${esc(l.token)}">删除</button></div>
+        </div>`).join('') : `<div class="shareHint">还没有创建过分享链接。可以给当前目录创建一个。</div>`;
+      body.innerHTML = `<div class="linkHead"><div><b>${links.length}</b> 个链接</div>
+        <button class="ghost primary" id="linkNew">为当前目录创建链接</button></div>
+        <div class="linkList">${rows}</div>
+        <div class="shareHint">任何人都能通过链接访问；删除链接会立即失效。需要密码或只读权限时，可在文件行点“链接”。</div>`;
+      const nw = $('#linkNew');
+      if (nw) nw.addEventListener('click', async () => {
+        const pw = prompt('给链接设一个密码（留空则任何人可访问）', '');
+        if (pw === null) return;
+        try {
+          await api(`/repos/${state.repo.id}/links`, {method:'POST', body:JSON.stringify({path: state.path, password: pw})});
+          toast('分享链接已创建'); await load();
+        } catch (err) { toastErr(err.message); }
+      });
+      body.querySelectorAll('[data-link-copy]').forEach(b => b.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(b.dataset.linkCopy); toast('链接已复制'); }
+        catch (err) { prompt('手动复制链接', b.dataset.linkCopy); }
+      }));
+      body.querySelectorAll('[data-link-del]').forEach(b => b.addEventListener('click', async () => {
+        if (!confirm('删除这个分享链接？删除后立即失效。')) return;
+        try { await api(`/repos/${state.repo.id}/links/${b.dataset.linkDel}`, {method:'DELETE'}); toast('链接已删除'); await load(); }
+        catch (err) { toastErr(err.message); }
+      }));
+    } catch (err) {
+      body.innerHTML = `<div style="padding:16px;color:var(--danger)">${esc(err.message)}</div>`;
+    }
+  };
+  await load();
+}
+$('#btnLinks').addEventListener('click', showLinks);
 
 async function shareEntry(name, type) {
   if (!state.repo) return;
@@ -1365,6 +1718,8 @@ async function loadTrash() {
   } else {
     $('#bar').querySelectorAll('#btnUpload,#btnNewFolder').forEach(b => b.style.display = '');
   }
+  const linksBtn = $('#btnLinks');
+  if (linksBtn) linksBtn.style.display = state.repo.permission === 'r' ? 'none' : '';
   const rows = entries.map(e => `
     <tr data-id="${e.id}">
       <td class="name">
@@ -2121,15 +2476,20 @@ window.addEventListener('keydown', (e) => {
   const viewer = $('#viewer');
   const modal = $('#modal');
   if (e.key === 'Tab') {
+    if ($('#searchPanel').classList.contains('on')) return trapTab(e, $('#searchPanel'));
     if (viewer.classList.contains('on')) return trapTab(e, viewer);
     if (modal.classList.contains('on')) return trapTab(e, modal);
     if ($('#side').classList.contains('open') && isMobileNav()) return trapTab(e, $('#side'));
   }
   if (e.key === 'Escape') {
+    if ($('#searchPanel').classList.contains('on')) { closeGlobalSearch(); return; }
     if (modal.classList.contains('on')) { closeModal(); return; }
     if ($('#side').classList.contains('open') && isMobileNav()) { closeSide(); return; }
     if (document.activeElement === $('#fileSearch')) { resetSearch(); return; }
     if ($('#viewer').classList.contains('on')) { closePreview(); return; }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault(); openGlobalSearch(); return;
   }
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
   if (e.key === '/' && !typing && state.view === 'files' && $('#quickbar').classList.contains('on')) {
