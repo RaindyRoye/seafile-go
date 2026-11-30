@@ -150,6 +150,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/repos/{id}/shares", s.wrap(s.handleCreateShare))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}/shares", s.wrap(s.handleDeleteShare))
 	mux.HandleFunc("GET /api/v1/users", s.wrap(s.handleUserLookup))
+	mux.HandleFunc("GET /api/v1/search", s.wrap(s.handleSearch))
 
 	mux.HandleFunc("GET /api/v1/groups", s.wrap(s.handleListGroups))
 	mux.HandleFunc("POST /api/v1/groups", s.wrap(s.handleCreateGroup))
@@ -231,6 +232,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /d/{token}", s.linkRoute)
 	mux.HandleFunc("POST /d/{token}/", s.linkRoute)
 	mux.HandleFunc("GET /s/{token}/raw", s.handleLinkRaw)
+	mux.HandleFunc("GET /s/{token}/preview", s.handleLinkPreview)
 
 	mux.HandleFunc("GET /api/v1/repos/{id}/links", s.wrap(s.handleListLinks))
 	mux.HandleFunc("POST /api/v1/repos/{id}/links", s.wrap(s.handleCreateLink))
