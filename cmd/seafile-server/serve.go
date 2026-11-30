@@ -147,8 +147,11 @@ func cmdServe(args []string) error {
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Routes(),
-		ReadHeaderTimeout: 15 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Minute,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		WriteTimeout:      0, // large downloads and media ranges must not be cut off
 	}
 
 	go func() {
