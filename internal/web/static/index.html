@@ -403,6 +403,40 @@ input:focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-weak);b
 #bar::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;
   background:linear-gradient(90deg,transparent,rgba(88,87,255,.65),rgba(236,72,153,.55),transparent)}
 #bar .button,#bar button{border-radius:10px}
+/* quick file controls */
+#quickbar{display:none;align-items:center;gap:12px;padding:9px 18px;border-bottom:1px solid var(--line);
+  background:rgba(255,255,255,.48);flex:none;backdrop-filter:none}
+#quickbar.on{display:flex}
+.qSearch{position:relative;display:flex;align-items:center;flex:1;max-width:380px;min-width:160px}
+.qSearch>svg{position:absolute;left:11px;width:15px;height:15px;color:var(--muted);pointer-events:none}
+#fileSearch{width:100%;height:34px;padding:6px 34px 6px 33px;border-radius:10px;background:rgba(255,255,255,.78);
+  font-size:13px}
+#fileSearch::-webkit-search-cancel-button{display:none}
+#fileSearchClear{position:absolute;right:5px;width:24px;height:24px;padding:0;border:0;border-radius:50%;
+  background:transparent;color:var(--muted);font-size:17px;line-height:1;box-shadow:none}
+#fileSearchClear:hover{background:var(--accent-weak);color:var(--accent);transform:none}
+.qSort{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;white-space:nowrap}
+.qSort select{padding:6px 24px 6px 9px;border:1px solid var(--line);border-radius:9px;background:var(--panel);
+  color:var(--text);font:inherit;font-size:12px}
+#fileCount{margin-left:auto;color:var(--muted);font-size:11.5px;white-space:nowrap}
+#noMatch{display:none;padding:42px 20px;text-align:center;color:var(--muted)}
+#noMatch b{display:block;color:var(--text);margin-bottom:5px}
+#noMatch.on{display:block}
+@media (prefers-color-scheme: dark){
+  #quickbar{background:rgba(15,19,36,.55)}
+  #fileSearch{background:rgba(24,29,52,.9)}
+}
+@media (max-width:760px){
+  #quickbar{flex-wrap:wrap;gap:8px;padding:9px 12px}
+  .qSearch{max-width:none;flex:1 0 100%;order:-1}
+  #fileCount{margin-left:auto}
+}
+
+#barActions{display:flex;align-items:center;gap:8px;margin-left:auto;min-width:0}
+#barActions button.ghost,#btnRefresh{color:#3f4568;background:rgba(255,255,255,.55);
+  border:1px solid rgba(88,87,255,.10)}
+#barActions button.ghost:hover,#btnRefresh:hover{background:rgba(255,255,255,.95);
+  border-color:rgba(88,87,255,.28);color:var(--accent)}
 #btnUpload{background:var(--grad-warm);border:0;color:#fff;font-weight:600;padding:7px 15px;
   box-shadow:0 8px 22px rgba(255,79,139,.25)}
 #btnUpload:hover{color:#fff;filter:brightness(1.04);box-shadow:0 10px 26px rgba(255,79,139,.32)}
@@ -531,13 +565,16 @@ td.name .t.tone-slate{background:rgba(100,116,139,.11);color:#64748b}
     transform:translateX(-106%);transition:transform .26s cubic-bezier(.22,.8,.24,1);
     box-shadow:18px 0 60px rgba(27,22,86,.24)}
   #side.open{transform:none}
-  #navToggle{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
-    padding:0;border-radius:10px;background:rgba(88,87,255,.09);color:var(--accent);flex:none}
+  #navToggle{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;
+    padding:0;border-radius:10px;background:rgba(88,87,255,.09);color:var(--accent);flex:none;order:-1}
   #navToggle:hover{transform:none;background:rgba(88,87,255,.16)}
-  #bar{padding:10px 12px;gap:6px;flex-wrap:wrap}
-  #crumb{order:-1;flex:1 0 100%;min-height:24px;font-size:13px}
-  #bar button{font-size:12px;padding:6px 10px}
-  #btnUpload{padding:6px 12px}
+  #bar{padding:9px 12px;gap:8px;flex-wrap:wrap;align-items:center}
+  #crumb{order:0;flex:1;min-width:0;min-height:34px;display:flex;align-items:center;font-size:14px}
+  #barActions{order:1;flex:1 0 100%;margin-left:0;gap:6px;overflow-x:auto;padding:1px 0 1px;
+    scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  #barActions::-webkit-scrollbar{display:none}
+  #barActions button{flex:none;font-size:12px;padding:6px 10px;min-height:34px}
+  #btnUpload{padding:6px 13px}
   #list{padding-bottom:36px}
   table,tbody{display:block;width:auto;min-width:0;margin:10px;border:0;border-radius:0;
     background:transparent;box-shadow:none;overflow:visible}
@@ -566,6 +603,79 @@ td.name .t.tone-slate{background:rgba(100,116,139,.11);color:#64748b}
   .groupTop{margin-bottom:14px}
   .groupCard{padding:15px}
 }
+/* ===================== round 1: motion + loading ===================== */
+body::before{content:"";position:fixed;inset:-18%;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(44% 38% at 18% 22%,rgba(88,87,255,.18),transparent 72%),
+    radial-gradient(38% 34% at 83% 16%,rgba(236,72,153,.15),transparent 72%),
+    radial-gradient(40% 36% at 68% 88%,rgba(34,211,238,.12),transparent 72%);
+  animation:ambientDrift 26s ease-in-out infinite alternate;will-change:transform}
+#login,#app{position:relative;z-index:1}
+@keyframes ambientDrift{
+  from{transform:translate3d(-1.5%,-1%,0) scale(1.02)}
+  to{transform:translate3d(2%,1.5%,0) scale(1.08) rotate(1.2deg)}
+}
+@media (prefers-color-scheme: dark){
+  body::before{background:
+    radial-gradient(44% 38% at 18% 22%,rgba(99,102,241,.20),transparent 72%),
+    radial-gradient(38% 34% at 83% 16%,rgba(236,72,153,.15),transparent 72%),
+    radial-gradient(40% 36% at 68% 88%,rgba(34,211,238,.09),transparent 72%)}
+}
+
+#progress{position:fixed;left:0;top:0;height:2px;width:0;z-index:60;pointer-events:none;
+  background:linear-gradient(90deg,#5b5bff,#a855f7,#ff5c8a,#22d3ee);
+  box-shadow:0 0 12px rgba(139,92,246,.45);opacity:0;transition:width .25s ease,opacity .25s ease}
+#progress.on{opacity:1}
+
+/* shimmer skeletons */
+.repoSkel{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px}
+.repoSkel .sq{width:30px;height:30px;border-radius:9px;flex:none}
+.repoSkel .lines{flex:1;min-width:0}
+.repoSkel .line{height:9px;border-radius:5px;margin:4px 0}
+.skBlock,.repoSkel .sq,.repoSkel .line,.skRow,.skCard{
+  background:linear-gradient(90deg,rgba(120,116,190,.10) 25%,rgba(120,116,190,.20) 37%,rgba(120,116,190,.10) 63%);
+  background-size:400% 100%;animation:shimmer 1.35s ease-in-out infinite}
+@keyframes shimmer{from{background-position:100% 0}to{background-position:0 0}}
+.skWrap{padding:18px}
+.skHead{height:16px;width:190px;border-radius:8px;margin:0 0 14px}
+.skRow{height:48px;border-radius:12px;margin-bottom:9px}
+.skRow:nth-child(3){width:88%}.skRow:nth-child(4){width:94%}.skRow:nth-child(5){width:82%}
+.skCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.skCard{height:104px;border-radius:16px}
+.skGroup{padding:18px 0}
+.skGroup .skHead{width:150px}
+.skCols{display:grid;grid-template-columns:1fr 1.2fr;gap:16px}
+@media (max-width:760px){.skCols{grid-template-columns:1fr}.skGroup{padding:14px 0}}
+@media (prefers-color-scheme: dark){
+  .skBlock,.repoSkel .sq,.repoSkel .line,.skRow,.skCard{
+    background:linear-gradient(90deg,rgba(178,176,255,.06) 25%,rgba(178,176,255,.15) 37%,rgba(178,176,255,.06) 63%);
+  }
+}
+
+/* row/card entrance */
+@keyframes rowIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+tbody tr{animation:rowIn .28s cubic-bezier(.22,.8,.24,1) both;animation-delay:var(--d,0ms)}
+.groupCard{animation:rowIn .34s cubic-bezier(.22,.8,.24,1) both}
+.groupCard:nth-child(2){animation-delay:30ms}.groupCard:nth-child(3){animation-delay:60ms}
+.groupCard:nth-child(4){animation-delay:90ms}.groupCard:nth-child(5){animation-delay:120ms}
+.groupCard:nth-child(6){animation-delay:150ms}.groupCard:nth-child(7){animation-delay:180ms}
+.groupCard:nth-child(8){animation-delay:210ms}
+/* ===================== round 3: keyboard + touch + contrast ===================== */
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,
+tbody tr:focus-visible,#side:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+tbody tr:focus-visible{background:linear-gradient(90deg,rgba(88,87,255,.10),rgba(236,72,153,.055))}
+#toast[data-kind="error"]{background:linear-gradient(135deg,#8f1d3a,#c02b55);box-shadow:0 12px 34px rgba(143,29,58,.4)}
+#toast[data-kind="ok"]{background:linear-gradient(135deg,#075f52,#0b8f70)}
+#fileCount{font-variant-numeric:tabular-nums}
+#navToggle{min-width:38px;min-height:38px}
+@media (max-width:760px){
+  td.act button{min-height:32px;padding:5px 9px}
+  #viewerHead{min-height:50px;gap:4px;padding:6px 8px}
+  #viewerHead button{min-height:34px}
+  #bar button{min-height:34px}
+  .gRow .acts button{min-height:32px}
+  .repo{padding:9px 10px}
+}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;
     transition-duration:.001ms !important}
@@ -573,6 +683,7 @@ td.name .t.tone-slate{background:rgba(100,116,139,.11);color:#64748b}
 </style>
 </head>
 <body>
+<div id="progress" aria-hidden="true"></div>
 
 <div id="login">
   <form id="loginForm" autocomplete="on">
@@ -606,10 +717,10 @@ td.name .t.tone-slate{background:rgba(100,116,139,.11);color:#64748b}
 </div>
 
 <div id="app">
-  <aside id="side">
+  <aside id="side" tabindex="-1" aria-label="资料库与导航">
     <div id="brand">
       <div><b>Seafile Go</b><small id="verLabel">0.1.0-m1</small></div>
-      <button class="ghost" id="newRepo" title="新建资料库">+</button>
+      <button class="ghost" id="newRepo" title="新建资料库" aria-label="新建资料库">+</button>
     </div>
     <div id="sideNav"><button class="navBtn" id="navGroups">
       <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5" cy="5" r="2.1"/><circle cx="11" cy="5" r="2.1"/><path d="M1.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4M7.5 13.5c.2-2.5 1.6-4 3.5-4s3.3 1.5 3.5 4"/></svg>
@@ -623,33 +734,51 @@ td.name .t.tone-slate{background:rgba(100,116,139,.11);color:#64748b}
       <button class="ghost" id="logout" title="退出登录">退出</button>
     </div>
   </aside>
+  <div id="sideBackdrop" aria-hidden="true"></div>
 
   <section id="main">
     <div id="bar">
-      <button class="ghost" id="navToggle" title="打开菜单" aria-label="打开菜单">
+      <button class="ghost" id="navToggle" title="打开菜单" aria-label="打开菜单" aria-controls="side" aria-expanded="false">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 4.2h12M2 8h12M2 11.8h12"/></svg>
       </button>
       <div id="crumb"></div>
-      <button class="ghost" id="btnRefresh" title="刷新">刷新</button>
-      <button class="ghost" id="btnShare">共享</button>
-      <button class="ghost" id="btnTrash">回收站</button>
-      <button class="ghost" id="btnNewFolder">新建文件夹</button>
-      <button class="primary" id="btnUpload">上传文件</button>
-      <input id="fileInput" type="file" multiple hidden>
+      <div id="barActions">
+        <button class="ghost" id="btnRefresh" title="刷新">刷新</button>
+        <button class="ghost" id="btnShare">共享</button>
+        <button class="ghost" id="btnTrash">回收站</button>
+        <button class="ghost" id="btnNewFolder">新建文件夹</button>
+        <button class="primary" id="btnUpload">上传文件</button>
+        <input id="fileInput" type="file" multiple hidden>
+      </div>
+    </div>
+    <div id="quickbar">
+      <div class="qSearch">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.5 10.5 3.2 3.2"/></svg>
+        <input id="fileSearch" type="search" placeholder="搜索当前目录…（按 / 聚焦）" aria-label="搜索当前目录文件">
+        <button class="ghost" id="fileSearchClear" title="清空搜索" aria-label="清空搜索" style="display:none">×</button>
+      </div>
+      <label class="qSort" for="fileSort"><span>排序</span>
+        <select id="fileSort">
+          <option value="name">名称</option>
+          <option value="mtime">修改时间</option>
+          <option value="size">大小</option>
+        </select>
+      </label>
+      <div id="fileCount" aria-live="polite"></div>
     </div>
     <div id="list"></div>
   </section>
 </div>
-<div id="sideBackdrop"></div>
+<div id="sideBackdrop" aria-hidden="true"></div>
 
-<div id="drop">松开即可上传到当前目录</div>
+<div id="drop" aria-hidden="true">松开即可上传到当前目录</div>
 
-<div id="tray">
+<div id="tray" role="region" aria-label="传输任务">
   <div id="trayHead"><span>传输任务</span><button class="ghost" id="trayClose">收起</button></div>
   <div id="trayBody"></div>
 </div>
 
-<div id="viewer">
+<div id="viewer" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
   <div id="viewerBox">
     <div id="viewerHead">
       <b id="viewerTitle">文件预览</b>
@@ -661,14 +790,14 @@ td.name .t.tone-slate{background:rgba(100,116,139,.11);color:#64748b}
   </div>
 </div>
 
-<div id="modal">
+<div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div id="modalBox">
     <div id="modalHead"><b id="modalTitle">版本历史</b><button class="ghost" id="modalClose">关闭</button></div>
     <div id="modalBody"></div>
   </div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <script>
 (() => {
@@ -676,15 +805,53 @@ td.name .t.tone-slate{background:rgba(100,116,139,.11);color:#64748b}
 
 const $ = (s) => document.querySelector(s);
 const state = { token: localStorage.getItem('sf_token') || '', user: null, repos: [], adminRepos: [], repo: null, path: '/', view: 'files', info: null,
-  group: null, groups: [], groupMembers: [], groupRepos: [] };
+  group: null, groups: [], groupMembers: [], groupRepos: [], fileSort: 'name', viewerReturn: null, modalReturn: null };
 
 // ---------- helpers ----------
-function toast(msg, ms = 2400) {
+function toast(msg, ms = 2400, kind = '') {
   const t = $('#toast');
   t.textContent = msg;
+  t.dataset.kind = kind;
   t.classList.add('on');
   clearTimeout(t._h);
   t._h = setTimeout(() => t.classList.remove('on'), ms);
+}
+function toastErr(msg) { toast(msg, 3200, 'error'); }
+
+let netPending = 0, netHide = null;
+function netStart() {
+  netPending++;
+  clearTimeout(netHide);
+  const bar = $('#progress');
+  bar.classList.add('on');
+  bar.style.width = netPending > 2 ? '72%' : '34%';
+}
+function netEnd() {
+  netPending = Math.max(0, netPending - 1);
+  if (netPending) return;
+  const bar = $('#progress');
+  bar.style.width = '100%';
+  netHide = setTimeout(() => {
+    bar.classList.remove('on');
+    setTimeout(() => { if (netPending === 0) bar.style.width = '0'; }, 260);
+  }, 180);
+}
+function repoSkeleton() {
+  return Array.from({length: 4}, () => `<div class="repoSkel">
+    <div class="sq"></div><div class="lines"><div class="line" style="width:62%"></div><div class="line" style="width:42%"></div></div>
+  </div>`).join('');
+}
+function listSkeleton(rows = 6) {
+  $('#list').innerHTML = `<div class="skWrap"><div class="skHead"></div>
+    ${Array.from({length: rows}, () => '<div class="skRow"></div>').join('')}</div>`;
+}
+function groupSkeleton(cards = 6) {
+  $('#list').innerHTML = `<div class="groupPage"><div class="skGroup"><div class="skHead"></div>
+    <div class="skCards">${Array.from({length: cards}, () => '<div class="skCard"></div>').join('')}</div></div></div>`;
+}
+function groupDetailSkeleton() {
+  $('#list').innerHTML = `<div class="groupPage"><div class="skGroup"><div class="skHead"></div>
+    <div class="skCols"><div class="skCard" style="height:170px"></div><div class="skCard" style="height:170px"></div></div></div></div>`;
 }
 function fmtSize(n) {
   if (n < 1024) return n + ' B';
@@ -703,21 +870,26 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 async function request(base, path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-  if (opts.body && !(opts.body instanceof FormData) && !headers['Content-Type'])
-    headers['Content-Type'] = 'application/json';
-  const res = await fetch(base + path, Object.assign({}, opts, { headers }));
-  if (res.status === 401) { logout(false); throw new Error('未登录'); }
-  const ct = res.headers.get('Content-Type') || '';
-  if (!res.ok) {
-    let msg = res.statusText;
-    if (ct.includes('json')) { try { const j = await res.json(); msg = j.error || msg; } catch(e){} }
-    throw new Error(msg);
+  netStart();
+  try {
+    const headers = Object.assign({}, opts.headers || {});
+    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+    if (opts.body && !(opts.body instanceof FormData) && !headers['Content-Type'])
+      headers['Content-Type'] = 'application/json';
+    const res = await fetch(base + path, Object.assign({}, opts, { headers }));
+    if (res.status === 401) { logout(false); throw new Error('未登录'); }
+    const ct = res.headers.get('Content-Type') || '';
+    if (!res.ok) {
+      let msg = res.statusText;
+      if (ct.includes('json')) { try { const j = await res.json(); msg = j.error || msg; } catch(e){} }
+      throw new Error(msg);
+    }
+    if (res.status === 204) return null;
+    if (ct.includes('json')) return res.json();
+    return res;
+  } finally {
+    netEnd();
   }
-  if (res.status === 204) return null;
-  if (ct.includes('json')) return res.json();
-  return res;
 }
 function api(path, opts) { return request('/api/v1', path, opts); }
 function api2(path, opts) { return request('/api2', path, opts); }
@@ -834,9 +1006,10 @@ boot();
 const ICON_DIR = '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2h4l1.3 1.6h6.9v7.4a.7.7 0 0 1-.7.7H2.5a.7.7 0 0 1-.7-.7V4.9a.7.7 0 0 1 .7-.7z"/></svg>';
 
 async function loadRepos(autoOpen = true) {
+  const box = $('#repos');
+  if (!box.querySelector('.repo')) box.innerHTML = repoSkeleton();
   const r = await api('/repos');
   state.repos = r.repos || [];
-  const box = $('#repos');
   box.innerHTML = state.repos.map(x => `
     <div class="repo" data-id="${esc(x.id)}">
       ${ICON_DIR}
@@ -869,6 +1042,7 @@ async function loadRepos(autoOpen = true) {
 }
 
 function clearView() {
+  $('#quickbar').classList.remove('on');
   $('#crumb').innerHTML = '';
   $('#list').innerHTML = `<div id="empty"><h3>还没有资料库</h3><p>点右上角 + 新建一个</p></div>`;
 }
@@ -883,6 +1057,7 @@ function markActive() {
 
 function showFileBar() {
   $('#bar').style.display = 'flex';
+  $('#quickbar').classList.remove('on');
   $('#navGroups').classList.remove('active');
 }
 
@@ -894,7 +1069,7 @@ $('#newRepo').addEventListener('click', async () => {
     await loadRepos();
     openRepo(r.repo.id);
     toast('资料库已创建');
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 });
 
 async function openRepo(id, repoHint = null) {
@@ -911,6 +1086,8 @@ async function openRepo(id, repoHint = null) {
   }
   state.repo = repo;
   state.path = '/';
+  $('#fileSearch').value = '';
+  $('#fileSearchClear').style.display = 'none';
   state.view = 'files';
   state.group = null;
   markActive();
@@ -930,6 +1107,46 @@ function crumbHTML(path) {
   return out;
 }
 
+function applyFileView() {
+  if (state.view !== 'files') return;
+  const rows = Array.from($('#list').querySelectorAll('tbody tr[data-name]'));
+  if (!rows.length) return;
+  const q = $('#fileSearch').value.trim().toLowerCase();
+  const clear = $('#fileSearchClear');
+  clear.style.display = q ? '' : 'none';
+  let visible = 0;
+  for (const tr of rows) {
+    const match = !q || tr.dataset.name.toLowerCase().includes(q);
+    tr.style.display = match ? '' : 'none';
+    if (match) visible++;
+  }
+  const mode = $('#fileSort').value;
+  if (state.fileSort !== mode) {
+    state.fileSort = mode;
+    rows.sort((a, b) => {
+      const da = a.dataset.type === 'dir', db = b.dataset.type === 'dir';
+      if (da !== db) return da ? -1 : 1;
+      if (mode === 'mtime') return Number(b.dataset.mtime) - Number(a.dataset.mtime);
+      if (mode === 'size') return Number(b.dataset.size) - Number(a.dataset.size);
+      return a.dataset.name.localeCompare(b.dataset.name, 'zh');
+    });
+    const body = $('#list').querySelector('tbody');
+    if (body) body.append(...rows);
+  }
+  const total = rows.length;
+  $('#fileCount').textContent = q ? `匹配 ${visible} / ${total} 项` : `共 ${total} 项`;
+  const noMatch = $('#noMatch');
+  if (noMatch) noMatch.classList.toggle('on', visible === 0);
+}
+function resetSearch() {
+  $('#fileSearch').value = '';
+  $('#fileSearchClear').style.display = 'none';
+  applyFileView();
+}
+$('#fileSearch').addEventListener('input', applyFileView);
+$('#fileSearchClear').addEventListener('click', () => { $('#fileSearch').value = ''; $('#fileSearch').focus(); applyFileView(); });
+$('#fileSort').addEventListener('change', () => { state.fileSort = ''; applyFileView(); });
+
 async function loadDir() {
   if (!state.repo) return;
   showFileBar();
@@ -937,6 +1154,7 @@ async function loadDir() {
   $('#bar').querySelectorAll('#btnUpload,#btnNewFolder,#btnRefresh').forEach(b => b.style.display = '');
   state.view = 'files';
   const p = state.path;
+  listSkeleton(6);
   let data;
   try {
     data = await api(`/repos/${state.repo.id}/dir?path=${encodeURIComponent(p)}`);
@@ -948,13 +1166,17 @@ async function loadDir() {
       else await loadRepos();
       return;
     }
-    toast(err.message);
+    $('#list').innerHTML = `<div id="empty"><h3>读取失败</h3><p>${esc(err.message)}</p>
+      <button class="ghost" id="retryDir" style="margin-top:12px">重试</button></div>`;
+    const retry = $('#retryDir'); if (retry) retry.addEventListener('click', loadDir);
     return;
   }
   const crumbs = crumbHTML(p);
   $('#crumb').innerHTML = crumbs;
   $('#crumb').querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
     state.path = a.dataset.p;
+    $('#fileSearch').value = '';
+    $('#fileSearchClear').style.display = 'none';
     loadDir();
   }));
   // current node bold
@@ -967,6 +1189,7 @@ async function loadDir() {
   });
 
   if (!entries.length) {
+    $('#quickbar').classList.remove('on');
     $('#list').innerHTML = `<div id="empty"><h3>这个目录是空的</h3><p>把文件拖进窗口，或点右上角「上传文件」</p></div>`;
     return;
   }
@@ -982,8 +1205,8 @@ async function loadDir() {
   } else {
     $('#bar').querySelectorAll('#btnUpload,#btnNewFolder').forEach(b => b.style.display = '');
   }
-  const rows = entries.map(e => `
-    <tr data-name="${esc(e.name)}" data-type="${e.type}">
+  const rows = entries.map((e, idx) => `
+    <tr data-name="${esc(e.name)}" data-type="${e.type}" data-size="${e.size || 0}" data-mtime="${e.mtime || 0}" style="--d:${Math.min(idx,12)*18}ms">
       <td class="name">
         ${e.type === 'dir'
           ? '<svg class="t tone-dir" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2h4l1.3 1.6h6.9v7.4a.7.7 0 0 1-.7.7H2.5a.7.7 0 0 1-.7-.7V4.9a.7.7 0 0 1 .7-.7z"/></svg>'
@@ -1003,10 +1226,16 @@ async function loadDir() {
 
   $('#list').innerHTML = `
     <table><thead><tr><th>名称</th><th>大小</th><th>修改时间</th><th></th></tr></thead>
-    <tbody>${rows}</tbody></table>`;
+    <tbody>${rows}</tbody></table>
+    <div id="noMatch"><b>没有匹配的文件</b>换个关键词试试</div>`;
+  $('#quickbar').classList.add('on');
+  state.fileSort = '';
+  applyFileView();
 
   $('#list').querySelectorAll('tr[data-name]').forEach(tr => {
     const name = tr.dataset.name, type = tr.dataset.type;
+    tr.tabIndex = 0;
+    tr.setAttribute('aria-label', (type === 'dir' ? '文件夹 ' : '文件 ') + name);
     // Directories navigate on one click. Files need a short delay so a touch
     // tap downloads immediately while a desktop double-click still fires once.
     let fileClickTimer = null;
@@ -1015,7 +1244,8 @@ async function loadDir() {
       if (isPreviewableName(name)) previewFile(p, name); else downloadFile(p);
     };
     tr.addEventListener('click', () => {
-      if (type === 'dir') { state.path = joinPath(state.path, name); loadDir(); return; }
+      if (type === 'dir') { state.path = joinPath(state.path, name);
+        $('#fileSearch').value = ''; $('#fileSearchClear').style.display = 'none'; loadDir(); return; }
       clearTimeout(fileClickTimer);
       fileClickTimer = setTimeout(openFile, 220);
     });
@@ -1023,6 +1253,13 @@ async function loadDir() {
       if (type !== 'file') return;
       clearTimeout(fileClickTimer);
       openFile();
+    });
+    tr.addEventListener('keydown', (ev) => {
+      if (ev.target !== tr || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+      ev.preventDefault();
+      clearTimeout(fileClickTimer);
+      if (type === 'dir') { state.path = joinPath(state.path, name); loadDir(); }
+      else openFile();
     });
     tr.querySelectorAll('button[data-a]').forEach(b => b.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -1073,7 +1310,7 @@ async function shareEntry(name, type) {
     const full = location.origin + r.url;
     try { await navigator.clipboard.writeText(full); toast('链接已复制：' + full); }
     catch (err) { prompt('分享链接（手动复制）', full); }
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 function joinPath(base, name) {
@@ -1090,22 +1327,24 @@ $('#btnNewFolder').addEventListener('click', async () => {
       method: 'POST', body: JSON.stringify({ path: joinPath(state.path, name) })
     });
     await loadRepos(); loadDir(); toast('文件夹已创建');
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 });
 
 // ---------- recycle bin ----------
 async function loadTrash() {
   showFileBar();
+  listSkeleton(5);
   let data;
   try {
     data = await api(`/repos/${state.repo.id}/trash`);
-  } catch (err) { toast(err.message); return; }
+  } catch (err) { toastErr(err.message); return; }
   $('#crumb').innerHTML = `<a data-p="files">${esc(state.repo.name)}</a> / <span class="cur">回收站</span>`;
   const back = $('#crumb').querySelector('a');
   back.addEventListener('click', () => { state.view = 'files'; state.path = '/'; loadDir(); });
 
   $('#bar').querySelectorAll('#btnUpload,#btnNewFolder,#btnRefresh').forEach(b => b.style.display = 'none');
   const entries = data.entries || [];
+  $('#quickbar').classList.remove('on');
   if (!entries.length) {
     $('#list').innerHTML = `<div id="empty"><h3>回收站是空的</h3>
       <p>删除的文件会在这里保留 ${data.retention_days} 天，期间可以随时恢复</p></div>`;
@@ -1147,7 +1386,7 @@ async function loadTrash() {
   $('#btnEmptyTrash').addEventListener('click', async () => {
     if (!confirm('清空后这些文件无法恢复，确定吗？')) return;
     try { await api(`/repos/${state.repo.id}/trash`, { method: 'DELETE' }); toast('回收站已清空'); loadTrash(); }
-    catch (err) { toast(err.message); }
+    catch (err) { toastErr(err.message); }
   });
   $('#list').querySelectorAll('tbody tr').forEach(tr => {
     tr.querySelectorAll('button').forEach(btn => btn.addEventListener('click', async () => {
@@ -1156,27 +1395,51 @@ async function loadTrash() {
         try { const r = await api(`/repos/${state.repo.id}/trash/restore`, {
             method: 'POST', body: JSON.stringify({ id }) });
           toast('已恢复到 ' + r.path); loadTrash();
-        } catch (err) { toast(err.message); }
+        } catch (err) { toastErr(err.message); }
       } else {
         if (!confirm('彻底删除后无法恢复，确定吗？')) return;
         try { await api(`/repos/${state.repo.id}/trash/${id}`, { method: 'DELETE' });
           toast('已彻底删除'); loadTrash();
-        } catch (err) { toast(err.message); }
+        } catch (err) { toastErr(err.message); }
       }
     }));
   });
 }
 
 // ---------- mobile sidebar ----------
+function isMobileNav() { return window.innerWidth <= 760; }
+function syncSideA11y() {
+  const mobile = isMobileNav();
+  const side = $('#side');
+  const open = mobile && side.classList.contains('open');
+  $('#navToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (mobile) {
+    side.setAttribute('aria-hidden', open ? 'false' : 'true');
+    side.inert = !open;
+  } else {
+    side.removeAttribute('aria-hidden');
+    side.inert = false;
+  }
+}
+
+function openSide() {
+  $('#side').classList.add('open');
+  $('#sideBackdrop').classList.add('on');
+  syncSideA11y();
+  setTimeout(() => { if ($('#side').classList.contains('open')) $('#side').focus(); }, 120);
+}
 function closeSide() {
+  const wasOpen = $('#side').classList.contains('open');
   $('#side').classList.remove('open');
   $('#sideBackdrop').classList.remove('on');
+  syncSideA11y();
+  if (wasOpen && isMobileNav()) $('#navToggle').focus();
 }
 $('#navToggle').addEventListener('click', () => {
-  $('#side').classList.toggle('open');
-  $('#sideBackdrop').classList.toggle('on');
+  if ($('#side').classList.contains('open')) closeSide(); else openSide();
 });
 $('#sideBackdrop').addEventListener('click', closeSide);
+window.addEventListener('resize', syncSideA11y);
 $('#side').addEventListener('click', (e) => {
   if (window.innerWidth <= 760 && e.target.closest('.repo,.navBtn')) setTimeout(closeSide, 0);
 });
@@ -1185,13 +1448,14 @@ $('#side').addEventListener('click', (e) => {
 $('#navAdmin').addEventListener('click', showAdminRepos);
 
 function showAdminRepos() {
+  $('#quickbar').classList.remove('on');
   state.view = 'admin';
   state.repo = null;
   state.group = null;
   state.path = '/';
   $('#bar').style.display = 'none';
   markActive();
-  $('#list').innerHTML = '<div class="groupPage"><div class="gEmpty">加载全部资料库…</div></div>';
+  groupSkeleton(8);
   loadAdminRepos();
 }
 
@@ -1242,13 +1506,14 @@ function renderAdminRepos() {
 $('#navGroups').addEventListener('click', showGroupList);
 
 function showGroupList() {
+  $('#quickbar').classList.remove('on');
   state.view = 'groups';
   state.group = null;
   state.repo = null;
   state.path = '/';
   $('#bar').style.display = 'none';
   markActive();
-  $('#list').innerHTML = '<div class="groupPage"><div class="gEmpty">加载群组…</div></div>';
+  groupSkeleton(6);
   loadGroupList();
 }
 
@@ -1290,16 +1555,17 @@ async function createGroup() {
     await api21('/groups', { method: 'POST', body: JSON.stringify({ name }) });
     toast('群组已创建');
     await loadGroupList();
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function openGroup(id) {
+  $('#quickbar').classList.remove('on');
   state.view = 'group';
   state.repo = null;
   state.group = null;
   markActive();
   $('#bar').style.display = 'none';
-  $('#list').innerHTML = '<div class="groupPage"><div class="gEmpty">加载群组…</div></div>';
+  groupDetailSkeleton();
   try {
     const [group, members, repos] = await Promise.all([
       api21(`/groups/${id}`),
@@ -1400,7 +1666,7 @@ async function renameGroup(g) {
   try {
     await api21(`/groups/${g.id}`, { method: 'PUT', body: JSON.stringify({ name }) });
     toast('群组已改名'); await openGroup(g.id);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function addGroupMember() {
@@ -1409,7 +1675,7 @@ async function addGroupMember() {
   try {
     await api21(`/groups/${state.group.id}/members`, { method: 'POST', body: JSON.stringify({ email }) });
     toast('成员已加入'); await openGroup(state.group.id);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function updateGroupMember(action, email, on) {
@@ -1426,7 +1692,7 @@ async function updateGroupMember(action, email, on) {
       toast(on === 'true' ? '已设为组管理员' : '已撤销组管理员');
     }
     await openGroup(g.id);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function transferGroup() {
@@ -1436,7 +1702,7 @@ async function transferGroup() {
   try {
     await api21(`/groups/${g.id}`, { method: 'PUT', body: JSON.stringify({ owner: email }) });
     toast('群主已转让'); await openGroup(g.id);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function deleteGroup() {
@@ -1445,7 +1711,7 @@ async function deleteGroup() {
   try {
     await api21(`/groups/${g.id}`, { method: 'DELETE' });
     toast('群组已解散'); await loadGroupList();
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function createGroupLibrary() {
@@ -1458,7 +1724,7 @@ async function createGroupLibrary() {
       method: 'POST', body: JSON.stringify({ name, permission: perm })
     });
     toast('组自有库已创建'); await openGroup(g.id);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function removeGroupLibrary(repoID, owned) {
@@ -1470,7 +1736,7 @@ async function removeGroupLibrary(repoID, owned) {
     toast(owned ? '组自有库已删除' : '已移出群组');
     await openGroup(g.id);
     await loadRepos(false);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function openGroupRepo(id) {
@@ -1520,7 +1786,9 @@ async function openShareDialog() {
       <button class="primary" id="shareAdd">添加</button>
     </div>
     <div class="shareHint">只读成员可以浏览、下载、查看历史，但不能上传、改名、删除。</div>`;
+  state.modalReturn = document.activeElement;
   $('#modal').classList.add('on');
+  setTimeout(() => $('#modalClose').focus(), 60);
 
   const kindSel = $('#shareKind');
   kindSel.addEventListener('change', () => {
@@ -1537,7 +1805,7 @@ async function openShareDialog() {
       await api(`/repos/${state.repo.id}/shares`, { method: 'POST',
         body: JSON.stringify({ share_type: kind, target, permission: $('#sharePerm').value }) });
       toast('已共享'); openShareDialog();
-    } catch (err) { toast(err.message); }
+    } catch (err) { toastErr(err.message); }
   });
 
   $('#modalBody').querySelectorAll('.shareRow').forEach(row => {
@@ -1547,19 +1815,19 @@ async function openShareDialog() {
         await api(`/repos/${state.repo.id}/shares`, { method: 'POST',
           body: JSON.stringify({ share_type: type, target, permission: ev.target.value }) });
         toast('权限已更新');
-      } catch (err) { toast(err.message); }
+      } catch (err) { toastErr(err.message); }
     });
     row.querySelector('[data-role="revoke"]').addEventListener('click', async () => {
       try {
         await api(`/repos/${state.repo.id}/shares?type=${type}&target=${encodeURIComponent(target)}`,
           { method: 'DELETE' });
         toast('已移除'); openShareDialog();
-      } catch (err) { toast(err.message); }
+      } catch (err) { toastErr(err.message); }
     });
   });
 }
 
-$('#btnShare').addEventListener('click', () => openShareDialog().catch(e => toast(e.message)));
+$('#btnShare').addEventListener('click', () => openShareDialog().catch(e => toastErr(e.message)));
 
 $('#btnTrash').addEventListener('click', () => {
   if (!state.repo) { toast('先选一个资料库'); return; }
@@ -1576,7 +1844,7 @@ async function renameEntry(name, type) {
       body: JSON.stringify({ from: joinPath(state.path, name), to: joinPath(state.path, next) })
     });
     await loadRepos(); loadDir(); toast('已重命名');
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 async function deleteEntry(name, type) {
@@ -1585,7 +1853,7 @@ async function deleteEntry(name, type) {
     await api(`/repos/${state.repo.id}/entry?path=${encodeURIComponent(joinPath(state.path, name))}`,
       { method: 'DELETE' });
     await loadRepos(); loadDir(); toast('已删除');
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 function viewerKind(name) {
@@ -1677,7 +1945,9 @@ function previewFile(p, name) {
     audio.play().catch(() => {});
   }
 
+  state.viewerReturn = document.activeElement;
   $('#viewer').classList.add('on');
+  setTimeout(() => $('#viewerClose').focus(), 60);
   $('#viewerDownload').onclick = () => downloadFile(p);
   $('#viewerNew').onclick = () => window.open(src, '_blank', 'noopener');
 }
@@ -1689,14 +1959,36 @@ function closePreview() {
     body.innerHTML = '';
     body.className = '';
   }, 120);
+  const back = state.viewerReturn;
+  state.viewerReturn = null;
+  if (back && back.focus) setTimeout(() => back.focus(), 80);
+}
+function openModal(title, bodyHTML) {
+  state.modalReturn = document.activeElement;
+  $('#modalTitle').textContent = title;
+  $('#modalBody').innerHTML = bodyHTML;
+  $('#modal').classList.add('on');
+  setTimeout(() => $('#modalClose').focus(), 60);
+}
+function closeModal() {
+  $('#modal').classList.remove('on');
+  const back = state.modalReturn;
+  state.modalReturn = null;
+  if (back && back.focus) setTimeout(() => back.focus(), 60);
+}
+function trapTab(e, root) {
+  if (e.key !== 'Tab') return;
+  const nodes = Array.from(root.querySelectorAll('button,a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])'))
+    .filter(el => !el.disabled && el.offsetParent !== null);
+  if (!nodes.length) return;
+  const first = nodes[0], last = nodes[nodes.length - 1];
+  if (!root.contains(document.activeElement)) { e.preventDefault(); first.focus(); return; }
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
 
 $('#viewerClose').addEventListener('click', closePreview);
 $('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closePreview(); });
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('#viewer').classList.contains('on')) closePreview();
-});
-
 async function downloadFile(p) {
   try {
     const headers = {};
@@ -1710,7 +2002,7 @@ async function downloadFile(p) {
     a.download = p.split('/').pop();
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toastErr(err.message); }
 }
 
 // ---------- upload ----------
@@ -1791,10 +2083,8 @@ $('#trayClose').addEventListener('click', () => $('#tray').classList.remove('on'
 
 // ---------- history ----------
 async function showHistory(p) {
-  $('#modalTitle').textContent = '版本历史 · ' + p.split('/').pop();
+  openModal('版本历史 · ' + p.split('/').pop(), '<div style="padding:16px;color:var(--muted)">加载中…</div>');
   const body = $('#modalBody');
-  body.innerHTML = '<div style="padding:16px;color:var(--muted)">加载中…</div>';
-  $('#modal').classList.add('on');
   try {
     const r = await api(`/repos/${state.repo.id}/history?path=${encodeURIComponent(p)}`);
     const vs = r.versions || [];
@@ -1813,21 +2103,40 @@ async function showHistory(p) {
         await api(`/repos/${state.repo.id}/restore`, {
           method: 'POST', body: JSON.stringify({ path: p, commit: b.dataset.c })
         });
-        $('#modal').classList.remove('on');
+        closeModal();
         await loadRepos(); loadDir(); toast('已恢复到该版本');
-      } catch (err) { toast(err.message); }
+      } catch (err) { toastErr(err.message); }
     }));
   } catch (err) {
     body.innerHTML = `<div style="padding:16px;color:var(--danger)">${esc(err.message)}</div>`;
   }
 }
-$('#modalClose').addEventListener('click', () => $('#modal').classList.remove('on'));
-$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('#modal').classList.remove('on'); });
+$('#modalClose').addEventListener('click', closeModal);
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 
 $('#btnRefresh').addEventListener('click', () => { loadRepos().then(loadDir); });
 
-// keyboard: Esc closes modal
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').classList.remove('on'); });
+// keyboard: dialogs, drawer, quick search
+window.addEventListener('keydown', (e) => {
+  const viewer = $('#viewer');
+  const modal = $('#modal');
+  if (e.key === 'Tab') {
+    if (viewer.classList.contains('on')) return trapTab(e, viewer);
+    if (modal.classList.contains('on')) return trapTab(e, modal);
+    if ($('#side').classList.contains('open') && isMobileNav()) return trapTab(e, $('#side'));
+  }
+  if (e.key === 'Escape') {
+    if (modal.classList.contains('on')) { closeModal(); return; }
+    if ($('#side').classList.contains('open') && isMobileNav()) { closeSide(); return; }
+    if (document.activeElement === $('#fileSearch')) { resetSearch(); return; }
+    if ($('#viewer').classList.contains('on')) { closePreview(); return; }
+  }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
+  if (e.key === '/' && !typing && state.view === 'files' && $('#quickbar').classList.contains('on')) {
+    e.preventDefault(); $('#fileSearch').focus(); $('#fileSearch').select();
+  }
+});
+syncSideA11y();
 
 })();
 </script>
