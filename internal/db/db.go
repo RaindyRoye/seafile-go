@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -17,7 +18,22 @@ import (
 type Store struct {
 	db  *sql.DB
 	drv string // "sqlite" or "mysql"
+
+	// A very short token cache absorbs the several API calls a web page makes
+	// with the same session in a burst. Deletes are explicit, and entries are
+	// revalidated against their original token expiry before every hit.
+	tokenMu    sync.RWMutex
+	tokenCache map[string]tokenCacheEntry
 }
+
+type tokenCacheEntry struct {
+	user    User
+	until   time.Time
+	expires int64
+}
+
+const tokenCacheTTL = 3 * time.Second
+const tokenCacheMax = 4096
 
 // TrashItem is one entry in a library's recycle bin. It records the object id
 // rather than the bytes, so restoring is a pointer move and the content stays
@@ -61,7 +77,7 @@ func Open(path string) (*Store, error) {
 		d.Close()
 		return nil, err
 	}
-	s := &Store{db: d, drv: "sqlite"}
+	s := &Store{db: d, drv: "sqlite", tokenCache: map[string]tokenCacheEntry{}}
 	if err := s.migrate(); err != nil {
 		d.Close()
 		return nil, err
@@ -87,7 +103,7 @@ func OpenMySQL(dsn string) (*Store, error) {
 		d.Close()
 		return nil, err
 	}
-	s := &Store{db: d, drv: "mysql"}
+	s := &Store{db: d, drv: "mysql", tokenCache: map[string]tokenCacheEntry{}}
 	if err := s.migrate(); err != nil {
 		d.Close()
 		return nil, err
@@ -178,6 +194,16 @@ func (s *Store) CreateToken(token, userID, device string, expires int64) error {
 
 // TokenUser resolves a token to its account.
 func (s *Store) TokenUser(token string) (*User, error) {
+	now := time.Now()
+	if s.tokenCache != nil {
+		s.tokenMu.RLock()
+		e, ok := s.tokenCache[token]
+		s.tokenMu.RUnlock()
+		if ok && now.Before(e.until) && (e.expires <= 0 || now.Unix() <= e.expires) {
+			u := e.user
+			return &u, nil
+		}
+	}
 	var u User
 	var admin int
 	var expires int64
@@ -185,21 +211,46 @@ func (s *Store) TokenUser(token string) (*User, error) {
 		FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?`, token).
 		Scan(&u.ID, &u.Email, &u.Name, &u.Passwd, &admin, &u.CTime, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
+		s.tokenMu.Lock()
+		delete(s.tokenCache, token)
+		s.tokenMu.Unlock()
 		return nil, ErrNoRows
 	}
 	if err != nil {
 		return nil, err
 	}
-	if expires > 0 && time.Now().Unix() > expires {
+	if expires > 0 && now.Unix() > expires {
+		s.tokenMu.Lock()
+		delete(s.tokenCache, token)
+		s.tokenMu.Unlock()
 		return nil, ErrNoRows
 	}
 	u.IsAdmin = admin != 0
+	s.tokenMu.Lock()
+	if len(s.tokenCache) >= tokenCacheMax {
+		for k, v := range s.tokenCache {
+			if now.After(v.until) {
+				delete(s.tokenCache, k)
+			}
+		}
+		if len(s.tokenCache) >= tokenCacheMax {
+			for k := range s.tokenCache {
+				delete(s.tokenCache, k)
+				break
+			}
+		}
+	}
+	s.tokenCache[token] = tokenCacheEntry{user: u, until: now.Add(tokenCacheTTL), expires: expires}
+	s.tokenMu.Unlock()
 	return &u, nil
 }
 
 // DeleteToken revokes a session.
 func (s *Store) DeleteToken(token string) error {
 	_, err := s.db.Exec(`DELETE FROM tokens WHERE token=?`, token)
+	s.tokenMu.Lock()
+	delete(s.tokenCache, token)
+	s.tokenMu.Unlock()
 	return err
 }
 
